@@ -1,0 +1,591 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email.lower() in [
+        'sdbopkri.gondolayu@gmail.com',
+        'bogotaacademiccenter@gmail.com'
+      ];
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email.lower() in [
+          'sdbopkri.gondolayu@gmail.com',
+          'bogotaacademiccenter@gmail.com'
+        ] ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isApprovedStaffOrPrincipal() {
+      return isVerifiedEmail() && userExists() &&
+        userData().role in ['staff', 'principal'] &&
+        userData().verificationStatus == 'approved';
+    }
+
+    function isApprovedPrincipal() {
+      return isVerifiedEmail() && userExists() &&
+        userData().role == 'principal' &&
+        userData().verificationStatus == 'approved';
+    }
+
+    // Entity Validation Blueprints
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'role', 'verificationStatus',
+          'studentId', 'studentName', 'employeeId', 'requestedPosition', 'nip',
+          'waNumber', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'verificationStatus',
+          'studentId', 'studentName', 'employeeId', 'requestedPosition', 'nip',
+          'waNumber', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.role in ['admin', 'parent', 'staff', 'principal'] &&
+        data.verificationStatus in ['pending', 'approved', 'rejected'] &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        (data.studentId == '' || isValidId(data.studentId)) &&
+        data.studentName is string && data.studentName.size() <= 120 &&
+        data.employeeId is string && data.employeeId.size() <= 128 &&
+        (data.employeeId == '' || isValidId(data.employeeId)) &&
+        data.requestedPosition is string && data.requestedPosition.size() <= 120 &&
+        data.nip is string && data.nip.size() <= 40 &&
+        data.waNumber is string && data.waNumber.size() <= 30 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentDirectory(data) {
+      return data.keys().hasAll(['studentId', 'nis', 'name', 'className', 'isLinked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['studentId', 'nis', 'name', 'className', 'isLinked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.studentId) &&
+        data.nis is string && data.nis.size() > 0 && data.nis.size() <= 32 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.className is string && data.className.size() > 0 && data.className.size() <= 32 &&
+        data.isLinked is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'nis', 'name', 'className', 'parentName', 'parentWa', 'parentEmail',
+          'parentUid', 'vaSpp', 'vaKegiatan', 'vaEkskul',
+          'sppNominal', 'kegiatanNominal', 'ekskulNominal', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'nis', 'name', 'className', 'parentName', 'parentWa', 'parentEmail',
+          'parentUid', 'vaSpp', 'vaKegiatan', 'vaEkskul',
+          'sppNominal', 'kegiatanNominal', 'ekskulNominal', 'createdAt', 'updatedAt'
+        ]) &&
+        data.nis is string && data.nis.size() > 0 && data.nis.size() <= 32 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.className is string && data.className.size() > 0 && data.className.size() <= 32 &&
+        data.parentName is string && data.parentName.size() <= 120 &&
+        data.parentWa is string && data.parentWa.size() <= 30 &&
+        data.parentEmail is string && data.parentEmail.size() <= 200 &&
+        data.parentUid is string && data.parentUid.size() <= 128 &&
+        (data.parentUid == '' || isValidId(data.parentUid)) &&
+        data.vaSpp is string && data.vaSpp.size() > 0 && data.vaSpp.size() <= 32 &&
+        data.vaKegiatan is string && data.vaKegiatan.size() > 0 && data.vaKegiatan.size() <= 32 &&
+        data.vaEkskul is string && data.vaEkskul.size() > 0 && data.vaEkskul.size() <= 32 &&
+        data.sppNominal is number && data.sppNominal >= 0 &&
+        data.kegiatanNominal is number && data.kegiatanNominal >= 0 &&
+        data.ekskulNominal is number && data.ekskulNominal >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectory(data) {
+      return data.keys().hasAll(['employeeId', 'nip', 'name', 'position', 'category', 'isLinked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['employeeId', 'nip', 'name', 'position', 'category', 'isLinked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.employeeId) &&
+        data.nip is string && data.nip.size() <= 40 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.position is string && data.position.size() > 0 && data.position.size() <= 120 &&
+        data.category in ['Tenaga Pendidik', 'Tenaga Kependidikan', 'Kepala Sekolah'] &&
+        data.isLinked is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll([
+          'nip', 'name', 'position', 'category', 'email', 'waNumber',
+          'bankName', 'bankAccount', 'userUid',
+          'baseSalary', 'positionAllowance', 'riceAllowance', 'overtimeAllowance', 'otherAllowance',
+          'bpjsHealthDeduction', 'bpjsEmploymentDeduction', 'socialFundDeduction', 'savingsDeduction', 'loanDeduction', 'otherDeduction',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'nip', 'name', 'position', 'category', 'email', 'waNumber',
+          'bankName', 'bankAccount', 'userUid',
+          'baseSalary', 'positionAllowance', 'riceAllowance', 'overtimeAllowance', 'otherAllowance',
+          'bpjsHealthDeduction', 'bpjsEmploymentDeduction', 'socialFundDeduction', 'savingsDeduction', 'loanDeduction', 'otherDeduction',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.nip is string && data.nip.size() <= 40 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.position is string && data.position.size() > 0 && data.position.size() <= 120 &&
+        data.category in ['Tenaga Pendidik', 'Tenaga Kependidikan', 'Kepala Sekolah'] &&
+        data.email is string && data.email.size() <= 200 &&
+        data.waNumber is string && data.waNumber.size() <= 30 &&
+        data.bankName is string && data.bankName.size() <= 60 &&
+        data.bankAccount is string && data.bankAccount.size() <= 40 &&
+        data.userUid is string && data.userUid.size() <= 128 &&
+        (data.userUid == '' || isValidId(data.userUid)) &&
+        data.baseSalary is number && data.baseSalary >= 0 &&
+        data.positionAllowance is number && data.positionAllowance >= 0 &&
+        data.riceAllowance is number && data.riceAllowance >= 0 &&
+        data.overtimeAllowance is number && data.overtimeAllowance >= 0 &&
+        data.otherAllowance is number && data.otherAllowance >= 0 &&
+        data.bpjsHealthDeduction is number && data.bpjsHealthDeduction >= 0 &&
+        data.bpjsEmploymentDeduction is number && data.bpjsEmploymentDeduction >= 0 &&
+        data.socialFundDeduction is number && data.socialFundDeduction >= 0 &&
+        data.savingsDeduction is number && data.savingsDeduction >= 0 &&
+        data.loanDeduction is number && data.loanDeduction >= 0 &&
+        data.otherDeduction is number && data.otherDeduction >= 0 &&
+        data.status in ['Aktif', 'Nonaktif'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayroll(data) {
+      return data.keys().hasAll([
+          'employeeId', 'employeeName', 'nip', 'position', 'category',
+          'monthKey', 'period', 'slipNumber',
+          'baseSalary', 'positionAllowance', 'riceAllowance', 'overtimeAllowance', 'otherAllowance', 'grossSalary',
+          'bpjsHealthDeduction', 'bpjsEmploymentDeduction', 'socialFundDeduction', 'savingsDeduction', 'loanDeduction', 'otherDeduction', 'totalDeduction',
+          'netSalary', 'bankName', 'bankAccount', 'status', 'paidAt', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeId', 'employeeName', 'nip', 'position', 'category',
+          'monthKey', 'period', 'slipNumber',
+          'baseSalary', 'positionAllowance', 'riceAllowance', 'overtimeAllowance', 'otherAllowance', 'grossSalary',
+          'bpjsHealthDeduction', 'bpjsEmploymentDeduction', 'socialFundDeduction', 'savingsDeduction', 'loanDeduction', 'otherDeduction', 'totalDeduction',
+          'netSalary', 'bankName', 'bankAccount', 'status', 'paidAt', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.employeeId) &&
+        data.employeeName is string && data.employeeName.size() > 0 && data.employeeName.size() <= 120 &&
+        data.nip is string && data.nip.size() <= 40 &&
+        data.position is string && data.position.size() > 0 && data.position.size() <= 120 &&
+        data.category in ['Tenaga Pendidik', 'Tenaga Kependidikan', 'Kepala Sekolah'] &&
+        data.monthKey is string && data.monthKey.size() > 0 && data.monthKey.size() <= 16 &&
+        data.period is string && data.period.size() > 0 && data.period.size() <= 60 &&
+        data.slipNumber is string && data.slipNumber.size() <= 60 &&
+        data.baseSalary is number && data.baseSalary >= 0 &&
+        data.positionAllowance is number && data.positionAllowance >= 0 &&
+        data.riceAllowance is number && data.riceAllowance >= 0 &&
+        data.overtimeAllowance is number && data.overtimeAllowance >= 0 &&
+        data.otherAllowance is number && data.otherAllowance >= 0 &&
+        data.grossSalary is number && data.grossSalary >= 0 &&
+        data.bpjsHealthDeduction is number && data.bpjsHealthDeduction >= 0 &&
+        data.bpjsEmploymentDeduction is number && data.bpjsEmploymentDeduction >= 0 &&
+        data.socialFundDeduction is number && data.socialFundDeduction >= 0 &&
+        data.savingsDeduction is number && data.savingsDeduction >= 0 &&
+        data.loanDeduction is number && data.loanDeduction >= 0 &&
+        data.otherDeduction is number && data.otherDeduction >= 0 &&
+        data.totalDeduction is number && data.totalDeduction >= 0 &&
+        data.netSalary is number && data.netSalary >= 0 &&
+        data.bankName is string && data.bankName.size() <= 60 &&
+        data.bankAccount is string && data.bankAccount.size() <= 40 &&
+        data.status in ['Draft', 'Dibayarkan'] &&
+        data.paidAt is string && data.paidAt.size() <= 40 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'studentId', 'studentName', 'nis', 'className', 'paymentType',
+          'period', 'monthKey', 'amount', 'virtualAccount', 'status',
+          'paymentMethod', 'receiptNumber', 'paidAt', 'notes', 'lastReminderAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'studentName', 'nis', 'className', 'paymentType',
+          'period', 'monthKey', 'amount', 'virtualAccount', 'status',
+          'paymentMethod', 'receiptNumber', 'paidAt', 'notes', 'lastReminderAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 120 &&
+        data.nis is string && data.nis.size() > 0 && data.nis.size() <= 32 &&
+        data.className is string && data.className.size() > 0 && data.className.size() <= 32 &&
+        data.paymentType in ['SPP Bulanan', 'Uang Kegiatan Tahunan', 'Uang Ekskul Per Semester'] &&
+        data.period is string && data.period.size() > 0 && data.period.size() <= 60 &&
+        data.monthKey is string && data.monthKey.size() > 0 && data.monthKey.size() <= 16 &&
+        data.amount is number && data.amount >= 0 &&
+        data.virtualAccount is string && data.virtualAccount.size() > 0 && data.virtualAccount.size() <= 32 &&
+        data.status in ['Belum Lunas', 'Menunggu Verifikasi', 'Lunas'] &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 60 &&
+        data.receiptNumber is string && data.receiptNumber.size() <= 60 &&
+        data.paidAt is string && data.paidAt.size() <= 40 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.lastReminderAt is string && data.lastReminderAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolSetting(data) {
+      return data.keys().hasAll([
+          'autoReportEnabled', 'closingDay', 'reportRecipientEmail',
+          'autoWaReminderEnabled', 'reminderDayOfMonth', 'lastAutoReportSentAt',
+          'academicYear', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'autoReportEnabled', 'closingDay', 'reportRecipientEmail',
+          'autoWaReminderEnabled', 'reminderDayOfMonth', 'lastAutoReportSentAt',
+          'academicYear', 'updatedAt'
+        ]) &&
+        data.autoReportEnabled is bool &&
+        data.closingDay is number && data.closingDay >= 1 && data.closingDay <= 31 &&
+        data.reportRecipientEmail is string && data.reportRecipientEmail.size() <= 200 &&
+        data.autoWaReminderEnabled is bool &&
+        data.reminderDayOfMonth is number && data.reminderDayOfMonth >= 1 && data.reminderDayOfMonth <= 31 &&
+        data.lastAutoReportSentAt is string && data.lastAutoReportSentAt.size() <= 40 &&
+        data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 32 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyReport(data) {
+      return data.keys().hasAll([
+          'monthKey', 'monthLabel', 'totalTarget', 'totalCollected',
+          'totalPending', 'totalUnpaid', 'paidCount', 'unpaidCount',
+          'generatedByEmail', 'sentToEmail', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'monthKey', 'monthLabel', 'totalTarget', 'totalCollected',
+          'totalPending', 'totalUnpaid', 'paidCount', 'unpaidCount',
+          'generatedByEmail', 'sentToEmail', 'createdAt'
+        ]) &&
+        data.monthKey is string && data.monthKey.size() > 0 && data.monthKey.size() <= 16 &&
+        data.monthLabel is string && data.monthLabel.size() > 0 && data.monthLabel.size() <= 40 &&
+        data.totalTarget is number && data.totalTarget >= 0 &&
+        data.totalCollected is number && data.totalCollected >= 0 &&
+        data.totalPending is number && data.totalPending >= 0 &&
+        data.totalUnpaid is number && data.totalUnpaid >= 0 &&
+        data.paidCount is number && data.paidCount >= 0 &&
+        data.unpaidCount is number && data.unpaidCount >= 0 &&
+        data.generatedByEmail is string && data.generatedByEmail.size() <= 200 &&
+        data.sentToEmail is string && data.sentToEmail.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection: /admins/{uid}
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isVerifiedEmail() && isValidAdmin(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        (isBootstrappedAdmin() || isAdmin());
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Collection: /users/{uid}
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isVerifiedEmail() && isValidUser(incoming()) &&
+        incoming().uid == uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().role == 'admin' && incoming().verificationStatus == 'approved' && isBootstrappedAdmin()) ||
+          (
+            incoming().role == 'parent' &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().employeeId == '' && (
+              incoming().studentId == '' ||
+              (
+                isValidId(incoming().studentId) &&
+                exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+                get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == '' &&
+                getAfter(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == request.auth.uid
+              )
+            )
+          ) ||
+          (
+            incoming().role in ['staff', 'principal'] &&
+            incoming().verificationStatus == 'pending' &&
+            incoming().studentId == '' &&
+            incoming().studentName == ''
+          )
+        );
+      allow update: if isValidId(uid) && isVerifiedEmail() && isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            (!('verificationStatus' in existing()) || incoming().verificationStatus == existing().verificationStatus) &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().employeeId == '' &&
+            existing().role == 'parent' &&
+            existing().studentId == '' &&
+            isValidId(incoming().studentId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['studentId', 'studentName', 'name', 'waNumber', 'verificationStatus', 'employeeId', 'requestedPosition', 'nip', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+            get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == '' &&
+            getAfter(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == request.auth.uid
+          ) ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            (!('verificationStatus' in existing()) || incoming().verificationStatus == existing().verificationStatus) &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().employeeId == '' &&
+            existing().role == 'parent' &&
+            existing().studentId != '' &&
+            incoming().studentId == '' &&
+            incoming().studentName == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['studentId', 'studentName', 'verificationStatus', 'employeeId', 'requestedPosition', 'nip', 'updatedAt']) &&
+            (
+              !exists(/databases/$(database)/documents/students/$(existing().studentId)) ||
+              get(/databases/$(database)/documents/students/$(existing().studentId)).data.parentUid != request.auth.uid
+            )
+          ) ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            (!('verificationStatus' in existing()) || incoming().verificationStatus == existing().verificationStatus) &&
+            incoming().studentId == existing().studentId &&
+            incoming().studentName == existing().studentName &&
+            (!('employeeId' in existing()) || incoming().employeeId == existing().employeeId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'waNumber', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Collection: /studentDirectory/{studentId} (Non-PII dropdown directory)
+    match /studentDirectory/{studentId} {
+      allow get: if isValidId(studentId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(studentId) && isAdmin() && isValidStudentDirectory(incoming()) &&
+        incoming().studentId == studentId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(studentId) && isVerifiedEmail() && isValidStudentDirectory(incoming()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().isLinked == false &&
+            incoming().isLinked == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isLinked', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/students/$(studentId)).data.parentUid == request.auth.uid
+          )
+        );
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Collection: /students/{studentId} (PII Isolated)
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isAdmin() ||
+        (isSignedIn() && resource != null && existing().parentUid == request.auth.uid) ||
+        (isSignedIn() && resource == null && userExists() && userData().studentId == studentId)
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
+      allow create: if isValidId(studentId) && isAdmin() && isValidStudent(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(studentId) && isVerifiedEmail() && isValidStudent(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().parentUid == '' &&
+            (existing().parentEmail == '' || existing().parentEmail.lower() == request.auth.token.email.lower()) &&
+            incoming().parentUid == request.auth.uid &&
+            incoming().parentEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['parentUid', 'parentName', 'parentWa', 'parentEmail', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/studentDirectory/$(studentId)).data.isLinked == true &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.studentId == studentId
+          ) ||
+          (
+            existing().parentUid == request.auth.uid &&
+            incoming().parentUid == existing().parentUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['parentName', 'parentWa', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // Collection: /staffDirectory/{employeeId} (Non-PII staff dropdown)
+    match /staffDirectory/{employeeId} {
+      allow get: if isValidId(employeeId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(employeeId) && isAdmin() && isValidStaffDirectory(incoming()) &&
+        incoming().employeeId == employeeId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(employeeId) && isAdmin() && isValidStaffDirectory(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(employeeId) && isAdmin();
+    }
+
+    // Collection: /employees/{employeeId} (PII & Salary Structure Isolated)
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && (
+        isAdmin() ||
+        (isApprovedStaffOrPrincipal() && resource != null && existing().userUid == request.auth.uid) ||
+        (isApprovedStaffOrPrincipal() && resource == null && userData().employeeId == employeeId)
+      );
+      allow list: if isAdmin() || (
+        isApprovedStaffOrPrincipal() && resource.data.userUid == request.auth.uid
+      );
+      allow create: if isValidId(employeeId) && isAdmin() && isValidEmployee(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(employeeId) && isAdmin() && isValidEmployee(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(employeeId) && isAdmin();
+    }
+
+    // Collection: /payrolls/{payrollId} (Salary Slips Isolated to Verified Owner or Admin)
+    match /payrolls/{payrollId} {
+      allow get: if isValidId(payrollId) && (
+        isAdmin() ||
+        (isApprovedStaffOrPrincipal() && resource != null && existing().employeeId == userData().employeeId)
+      );
+      allow list: if isAdmin() || (
+        isApprovedStaffOrPrincipal() && resource.data.employeeId == userData().employeeId
+      );
+      allow create: if isValidId(payrollId) && isAdmin() && isValidPayroll(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/employees/$(incoming().employeeId));
+      allow update: if isValidId(payrollId) && isAdmin() && isValidPayroll(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(payrollId) && isAdmin();
+    }
+
+    // Collection: /payments/{paymentId}
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          userExists() &&
+          resource != null &&
+          existing().studentId == userData().studentId
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        userExists() &&
+        resource.data.studentId == userData().studentId
+      );
+      allow create: if isValidId(paymentId) && isAdmin() && isValidPayment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(paymentId) && isVerifiedEmail() && isValidPayment(incoming()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            userExists() &&
+            existing().studentId == userData().studentId &&
+            existing().status == 'Belum Lunas' &&
+            incoming().status == 'Menunggu Verifikasi' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'paidAt', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // Collection: /schoolSettings/{settingId}
+    match /schoolSettings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) && isAdmin() && isValidSchoolSetting(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() && isValidSchoolSetting(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Collection: /monthlyReports/{reportId}
+    match /monthlyReports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || isApprovedPrincipal());
+      allow list: if isAdmin() || isApprovedPrincipal();
+      allow create: if isValidId(reportId) && isAdmin() && isValidMonthlyReport(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}

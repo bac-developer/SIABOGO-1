@@ -1,0 +1,6 @@
+{
+  "name": "SIABOGO — SD Bopkri Gondolayu Yogyakarta",
+  "description": "Sistem Informasi dan Administrasi Bopkri Gondolayu Yogyakarta untuk pencatatan pembayaran siswa, Virtual Account unik, kwitansi digital PDF berstempel, laporan bulanan otomatis, dan pengingat WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

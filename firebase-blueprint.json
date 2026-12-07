@@ -1,0 +1,774 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Registered administrator record for SIABOGO.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Authenticated portal user profile with role, verification status, and linked student or employee reference.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "parent", "staff", "principal"],
+          "maxLength": 20
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 20
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "requestedPosition": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "waNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "role",
+        "verificationStatus",
+        "studentId",
+        "studentName",
+        "employeeId",
+        "requestedPosition",
+        "nip",
+        "waNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentDirectory": {
+      "title": "StudentDirectory",
+      "description": "Non-PII student listing for parent registration dropdown.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nis": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isLinked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studentId", "nis", "name", "className", "isLinked", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Full student record including parent PII and per-payment-type Virtual Accounts.",
+      "type": "object",
+      "properties": {
+        "nis": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "parentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "parentWa": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "parentEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "parentUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "vaSpp": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "vaKegiatan": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "vaEkskul": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sppNominal": {
+          "type": "number"
+        },
+        "kegiatanNominal": {
+          "type": "number"
+        },
+        "ekskulNominal": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "nis",
+        "name",
+        "className",
+        "parentName",
+        "parentWa",
+        "parentEmail",
+        "parentUid",
+        "vaSpp",
+        "vaKegiatan",
+        "vaEkskul",
+        "sppNominal",
+        "kegiatanNominal",
+        "ekskulNominal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffDirectory": {
+      "title": "StaffDirectory",
+      "description": "Non-PII directory of educators and staff for registration dropdown.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tenaga Pendidik", "Tenaga Kependidikan", "Kepala Sekolah"],
+          "maxLength": 40
+        },
+        "isLinked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeId",
+        "nip",
+        "name",
+        "position",
+        "category",
+        "isLinked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Full educator and staff profile with detailed salary earnings, deductions, and bank account.",
+      "type": "object",
+      "properties": {
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tenaga Pendidik", "Tenaga Kependidikan", "Kepala Sekolah"],
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "waNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "bankAccount": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "userUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "positionAllowance": {
+          "type": "number"
+        },
+        "riceAllowance": {
+          "type": "number"
+        },
+        "overtimeAllowance": {
+          "type": "number"
+        },
+        "otherAllowance": {
+          "type": "number"
+        },
+        "bpjsHealthDeduction": {
+          "type": "number"
+        },
+        "bpjsEmploymentDeduction": {
+          "type": "number"
+        },
+        "socialFundDeduction": {
+          "type": "number"
+        },
+        "savingsDeduction": {
+          "type": "number"
+        },
+        "loanDeduction": {
+          "type": "number"
+        },
+        "otherDeduction": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Aktif", "Nonaktif"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "nip",
+        "name",
+        "position",
+        "category",
+        "email",
+        "waNumber",
+        "bankName",
+        "bankAccount",
+        "userUid",
+        "baseSalary",
+        "positionAllowance",
+        "riceAllowance",
+        "overtimeAllowance",
+        "otherAllowance",
+        "bpjsHealthDeduction",
+        "bpjsEmploymentDeduction",
+        "socialFundDeduction",
+        "savingsDeduction",
+        "loanDeduction",
+        "otherDeduction",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Payroll": {
+      "title": "Payroll",
+      "description": "Monthly salary slip record for an educator, staff member, or principal.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tenaga Pendidik", "Tenaga Kependidikan", "Kepala Sekolah"],
+          "maxLength": 40
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "period": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "slipNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "positionAllowance": {
+          "type": "number"
+        },
+        "riceAllowance": {
+          "type": "number"
+        },
+        "overtimeAllowance": {
+          "type": "number"
+        },
+        "otherAllowance": {
+          "type": "number"
+        },
+        "grossSalary": {
+          "type": "number"
+        },
+        "bpjsHealthDeduction": {
+          "type": "number"
+        },
+        "bpjsEmploymentDeduction": {
+          "type": "number"
+        },
+        "socialFundDeduction": {
+          "type": "number"
+        },
+        "savingsDeduction": {
+          "type": "number"
+        },
+        "loanDeduction": {
+          "type": "number"
+        },
+        "otherDeduction": {
+          "type": "number"
+        },
+        "totalDeduction": {
+          "type": "number"
+        },
+        "netSalary": {
+          "type": "number"
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "bankAccount": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Dibayarkan"],
+          "maxLength": 20
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeId",
+        "employeeName",
+        "nip",
+        "position",
+        "category",
+        "monthKey",
+        "period",
+        "slipNumber",
+        "baseSalary",
+        "positionAllowance",
+        "riceAllowance",
+        "overtimeAllowance",
+        "otherAllowance",
+        "grossSalary",
+        "bpjsHealthDeduction",
+        "bpjsEmploymentDeduction",
+        "socialFundDeduction",
+        "savingsDeduction",
+        "loanDeduction",
+        "otherDeduction",
+        "totalDeduction",
+        "netSalary",
+        "bankName",
+        "bankAccount",
+        "status",
+        "paidAt",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Student fee bill and payment transaction record.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nis": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "paymentType": {
+          "type": "string",
+          "enum": ["SPP Bulanan", "Uang Kegiatan Tahunan", "Uang Ekskul Per Semester"],
+          "maxLength": 50
+        },
+        "period": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "amount": {
+          "type": "number"
+        },
+        "virtualAccount": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Belum Lunas", "Menunggu Verifikasi", "Lunas"],
+          "maxLength": 30
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lastReminderAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentId",
+        "studentName",
+        "nis",
+        "className",
+        "paymentType",
+        "period",
+        "monthKey",
+        "amount",
+        "virtualAccount",
+        "status",
+        "paymentMethod",
+        "receiptNumber",
+        "paidAt",
+        "notes",
+        "lastReminderAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolSetting": {
+      "title": "SchoolSetting",
+      "description": "Configuration for automated monthly reporting and reminders.",
+      "type": "object",
+      "properties": {
+        "autoReportEnabled": {
+          "type": "boolean"
+        },
+        "closingDay": {
+          "type": "number"
+        },
+        "reportRecipientEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "autoWaReminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderDayOfMonth": {
+          "type": "number"
+        },
+        "lastAutoReportSentAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "autoReportEnabled",
+        "closingDay",
+        "reportRecipientEmail",
+        "autoWaReminderEnabled",
+        "reminderDayOfMonth",
+        "lastAutoReportSentAt",
+        "academicYear",
+        "updatedAt"
+      ]
+    },
+    "MonthlyReport": {
+      "title": "MonthlyReport",
+      "description": "Automated monthly financial reconciliation snapshot.",
+      "type": "object",
+      "properties": {
+        "monthKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "monthLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "totalTarget": {
+          "type": "number"
+        },
+        "totalCollected": {
+          "type": "number"
+        },
+        "totalPending": {
+          "type": "number"
+        },
+        "totalUnpaid": {
+          "type": "number"
+        },
+        "paidCount": {
+          "type": "number"
+        },
+        "unpaidCount": {
+          "type": "number"
+        },
+        "generatedByEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sentToEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "monthKey",
+        "monthLabel",
+        "totalTarget",
+        "totalCollected",
+        "totalPending",
+        "totalUnpaid",
+        "paidCount",
+        "unpaidCount",
+        "generatedByEmail",
+        "sentToEmail",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator registry documents keyed by Firebase Auth UID."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles containing role, verification status, and linked student or employee ID."
+    },
+    "/studentDirectory/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentDirectory" },
+      "description": "Non-PII directory of students used in the parent account registration dropdown."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Full student records with parent contact PII and per-type Virtual Accounts."
+    },
+    "/staffDirectory/{employeeId}": {
+      "schema": { "$ref": "#/entities/StaffDirectory" },
+      "description": "Non-PII directory of educators and staff used in staff/principal registration dropdown."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Full educator, staff, and principal records with salary structure and bank info."
+    },
+    "/payrolls/{payrollId}": {
+      "schema": { "$ref": "#/entities/Payroll" },
+      "description": "Monthly salary slips (Slip Gaji) for educators, staff, and principal."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Fee invoices and payment transactions with status and digital receipt numbers."
+    },
+    "/schoolSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSetting" },
+      "description": "Automated monthly reporting and WhatsApp reminder settings."
+    },
+    "/monthlyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MonthlyReport" },
+      "description": "Archived monthly report snapshots."
+    }
+  }
+}

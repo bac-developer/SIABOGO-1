@@ -1,0 +1,1755 @@
+'use client';
+
+import React, { useState } from 'react';
+import { Download, Upload, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  EMPLOYEE_CATEGORIES,
+  EmployeeCategory,
+  EmployeeRecord,
+  PAYMENT_TYPES,
+  PaymentStatus,
+  PaymentType,
+  PayrollRecord,
+  PayrollStatus,
+  StudentRecord,
+} from '@/lib/types';
+import {
+  formatMonthLabel,
+  formatRupiah,
+  generateCsvTemplate,
+  generateStudentVas,
+  getCurrentMonthKey,
+  getRecentMonthKeys,
+  getVaForType,
+  normalizeEmployee,
+  normalizePayroll,
+  ParsedCsvStudent,
+  parseStudentCsv,
+} from '@/lib/format';
+import {
+  createOrUpdateEmployee,
+  createOrUpdatePayroll,
+  createOrUpdateStudent,
+  createPaymentRecord,
+  generateBulkMonthlyBills,
+  importStudentsBatch,
+} from '@/lib/firestoreService';
+
+interface StudentFormModalProps {
+  isOpen: boolean;
+  editingStudent: StudentRecord | null;
+  onClose: () => void;
+}
+
+export function StudentFormModal({
+  isOpen,
+  editingStudent,
+  onClose,
+}: StudentFormModalProps) {
+  const [nis, setNis] = useState(editingStudent?.nis || '');
+  const [name, setName] = useState(editingStudent?.name || '');
+  const [className, setClassName] = useState(editingStudent?.className || '1A');
+  const [parentName, setParentName] = useState(editingStudent?.parentName || '');
+  const [parentWa, setParentWa] = useState(editingStudent?.parentWa || '');
+  const [parentEmail, setParentEmail] = useState(editingStudent?.parentEmail || '');
+  const [vaSpp, setVaSpp] = useState(editingStudent?.vaSpp || '');
+  const [vaKegiatan, setVaKegiatan] = useState(editingStudent?.vaKegiatan || '');
+  const [vaEkskul, setVaEkskul] = useState(editingStudent?.vaEkskul || '');
+  const [sppNominal, setSppNominal] = useState(editingStudent?.sppNominal ?? 350000);
+  const [kegiatanNominal, setKegiatanNominal] = useState(editingStudent?.kegiatanNominal ?? 1200000);
+  const [ekskulNominal, setEkskulNominal] = useState(editingStudent?.ekskulNominal ?? 250000);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!isOpen) return null;
+
+  const handleNisChange = (val: string) => {
+    setNis(val);
+    if (!editingStudent && val.trim().length >= 3) {
+      const vas = generateStudentVas(val);
+      setVaSpp(vas.vaSpp);
+      setVaKegiatan(vas.vaKegiatan);
+      setVaEkskul(vas.vaEkskul);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!nis.trim() || !name.trim()) {
+      setError('Nama siswa dan NIS wajib diisi.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await createOrUpdateStudent(
+        {
+          id: editingStudent?.id,
+          nis,
+          name,
+          className,
+          parentName,
+          parentWa,
+          parentEmail,
+          vaSpp,
+          vaKegiatan,
+          vaEkskul,
+          sppNominal,
+          kegiatanNominal,
+          ekskulNominal,
+        },
+        editingStudent || undefined
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data siswa.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 my-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <h3 className="text-base font-semibold text-slate-900">
+            {editingStudent ? 'Edit Data Siswa & Virtual Account' : 'Tambah Data Siswa Baru'}
+          </h3>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1">Nama Siswa *</label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Nama lengkap siswa"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">NIS *</label>
+              <input
+                type="text"
+                required
+                maxLength={32}
+                value={nis}
+                onChange={(e) => handleNisChange(e.target.value)}
+                placeholder="2026001"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Kelas *</label>
+              <input
+                type="text"
+                required
+                maxLength={32}
+                value={className}
+                onChange={(e) => setClassName(e.target.value)}
+                placeholder="4A"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Nama Orang Tua</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={parentName}
+                onChange={(e) => setParentName(e.target.value)}
+                placeholder="Opsional (diisi saat daftar)"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">No. WA Orang Tua</label>
+              <input
+                type="tel"
+                maxLength={30}
+                value={parentWa}
+                onChange={(e) => setParentWa(e.target.value)}
+                placeholder="081234567890"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Akun Google Orang Tua (Opsional — untuk sinkronisasi email)
+            </label>
+            <input
+              type="email"
+              maxLength={200}
+              value={parentEmail}
+              onChange={(e) => setParentEmail(e.target.value)}
+              placeholder="orangtua@gmail.com"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="pt-2 border-t border-slate-200">
+            <div className="text-xs font-semibold text-slate-900 mb-2">
+              Nomor Virtual Account &amp; Tarif per Jenis Pembayaran
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">VA SPP Bulanan</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={32}
+                  value={vaSpp}
+                  onChange={(e) => setVaSpp(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                <label className="block text-[11px] text-slate-600 mt-2 mb-1">Nominal SPP (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={sppNominal}
+                  onChange={(e) => setSppNominal(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">VA Kegiatan Tahunan</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={32}
+                  value={vaKegiatan}
+                  onChange={(e) => setVaKegiatan(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                <label className="block text-[11px] text-slate-600 mt-2 mb-1">Nominal Kegiatan (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={kegiatanNominal}
+                  onChange={(e) => setKegiatanNominal(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">VA Ekskul Semester</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={32}
+                  value={vaEkskul}
+                  onChange={(e) => setVaEkskul(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                <label className="block text-[11px] text-slate-600 mt-2 mb-1">Nominal Ekskul (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={ekskulNominal}
+                  onChange={(e) => setEkskulNominal(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+            >
+              {saving ? 'Menyimpan...' : 'Simpan Data Siswa'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface CsvUploadModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: (count: number) => void;
+}
+
+export function CsvUploadModal({ isOpen, onClose, onSuccess }: CsvUploadModalProps) {
+  const [parsedRows, setParsedRows] = useState<ParsedCsvStudent[]>([]);
+  const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
+
+  if (!isOpen) return null;
+
+  const handleDownloadTemplate = () => {
+    const csvContent = generateCsvTemplate();
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Template_Data_Siswa_SIABOGO.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = String(ev.target?.result || '');
+      const res = parseStudentCsv(text);
+      setParsedRows(res.rows);
+      setParseErrors(res.errors);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleImport = async () => {
+    if (parsedRows.length === 0) return;
+    setImporting(true);
+    try {
+      const count = await importStudentsBatch(parsedRows);
+      setParsedRows([]);
+      setParseErrors([]);
+      onSuccess(count);
+      onClose();
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 my-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Upload Data Siswa (CSV)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Unggah file CSV berisi nama siswa, NIS, kelas, nama orang tua, No. WA, akun Google,
+              dan kode Virtual Account (otomatis dibuat jika dikosongkan).
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 p-4 bg-slate-50 border border-slate-200 rounded-lg">
+          <div className="text-xs text-slate-600">
+            Belum memiliki format kolom? Unduh template resmi CSV SIABOGO terlebih dahulu.
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadTemplate}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-white border border-emerald-700/40 rounded-lg hover:bg-emerald-50 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Unduh Template CSV
+          </button>
+        </div>
+
+        <div className="mt-4">
+          <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-6 cursor-pointer hover:border-emerald-700 transition-colors bg-white">
+            <Upload className="w-6 h-6 text-slate-400 mb-2" />
+            <span className="text-sm font-medium text-slate-700">
+              Pilih file CSV dari komputer Anda
+            </span>
+            <span className="text-xs text-slate-500 mt-1">
+              Mendukung pemisah koma (,) atau titik koma (;)
+            </span>
+            <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="hidden" />
+          </label>
+        </div>
+
+        {parseErrors.length > 0 && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 space-y-1">
+            {parseErrors.map((err, i) => (
+              <div key={i} className="flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{err}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {parsedRows.length > 0 && (
+          <div className="mt-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 mb-2">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{parsedRows.length} data siswa siap diimpor</span>
+            </div>
+            <div className="max-h-56 overflow-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3">NIS</th>
+                    <th className="py-2 px-3">Nama Siswa</th>
+                    <th className="py-2 px-3">Kelas</th>
+                    <th className="py-2 px-3">Orang Tua &amp; WA</th>
+                    <th className="py-2 px-3">VA SPP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {parsedRows.map((r, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 px-3 font-mono">{r.nis}</td>
+                      <td className="py-2 px-3 font-medium text-slate-900">{r.name}</td>
+                      <td className="py-2 px-3">{r.className}</td>
+                      <td className="py-2 px-3">
+                        {r.parentName || '-'} · {r.parentWa || '-'}
+                      </td>
+                      <td className="py-2 px-3 font-mono">{r.vaSpp}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 mt-6 pt-3 border-t border-slate-200">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={parsedRows.length === 0 || importing}
+            onClick={handleImport}
+            className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg"
+          >
+            {importing ? 'Mengimpor...' : `Impor ${parsedRows.length} Siswa`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function getDefaultPeriod(type: PaymentType, monthKey: string): string {
+  if (type === 'SPP Bulanan') return formatMonthLabel(monthKey);
+  if (type === 'Uang Kegiatan Tahunan') return 'TA 2026/2027';
+  return 'Semester Ganjil 2026/2027';
+}
+
+function getNominalForStudent(student: StudentRecord | null, type: PaymentType): number {
+  if (!student) return 0;
+  if (type === 'SPP Bulanan') return student.sppNominal;
+  if (type === 'Uang Kegiatan Tahunan') return student.kegiatanNominal;
+  return student.ekskulNominal;
+}
+
+interface PaymentFormModalProps {
+  isOpen: boolean;
+  students: StudentRecord[];
+  onClose: () => void;
+}
+
+export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModalProps) {
+  const monthKeys = getRecentMonthKeys(12);
+  const initialStudent = students[0] || null;
+  const initialMonth = getCurrentMonthKey();
+
+  const [studentId, setStudentId] = useState(initialStudent?.id || '');
+  const [paymentType, setPaymentType] = useState<PaymentType>('SPP Bulanan');
+  const [monthKey, setMonthKey] = useState(initialMonth);
+  const [period, setPeriod] = useState(getDefaultPeriod('SPP Bulanan', initialMonth));
+  const [amount, setAmount] = useState(initialStudent?.sppNominal ?? 350000);
+  const [status, setStatus] = useState<PaymentStatus>('Lunas');
+  const [paymentMethod, setPaymentMethod] = useState('Virtual Account Sekolah');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  if (!isOpen) return null;
+
+  const selectedStudent = students.find((s) => s.id === studentId) || students[0] || null;
+
+  const handleStudentChange = (nextId: string) => {
+    setStudentId(nextId);
+    const nextStu = students.find((s) => s.id === nextId) || null;
+    if (nextStu) {
+      setAmount(getNominalForStudent(nextStu, paymentType));
+    }
+  };
+
+  const handleTypeChange = (nextType: PaymentType) => {
+    setPaymentType(nextType);
+    setPeriod(getDefaultPeriod(nextType, monthKey));
+    if (selectedStudent) {
+      setAmount(getNominalForStudent(selectedStudent, nextType));
+    }
+  };
+
+  const handleMonthChange = (nextMonth: string) => {
+    setMonthKey(nextMonth);
+    if (paymentType === 'SPP Bulanan') {
+      setPeriod(formatMonthLabel(nextMonth));
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStudent) return;
+    setSaving(true);
+    try {
+      await createPaymentRecord({
+        student: selectedStudent,
+        paymentType,
+        period,
+        monthKey,
+        amount,
+        status,
+        paymentMethod,
+        notes,
+      });
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 my-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <h3 className="text-base font-semibold text-slate-900">
+            Catat Pembayaran / Tagihan Siswa
+          </h3>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Siswa *</label>
+            <select
+              value={selectedStudent?.id || ''}
+              onChange={(e) => handleStudentChange(e.target.value)}
+              required
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} (NIS {s.nis} · Kelas {s.className})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jenis Pembayaran *
+              </label>
+              <select
+                value={paymentType}
+                onChange={(e) => handleTypeChange(e.target.value as PaymentType)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                {PAYMENT_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bulan Pelaporan *
+              </label>
+              <select
+                value={monthKey}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                {monthKeys.map((mk) => (
+                  <option key={mk} value={mk}>
+                    {formatMonthLabel(mk)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {selectedStudent && (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs flex items-center justify-between">
+              <span className="text-slate-600">Virtual Account Terkait:</span>
+              <span className="font-mono font-semibold text-emerald-800">
+                {getVaForType(selectedStudent, paymentType)}
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Periode *</label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp) *</label>
+              <input
+                type="number"
+                required
+                min={0}
+                value={amount}
+                onChange={(e) => setAmount(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status *</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as PaymentStatus)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="Lunas">Lunas (Langsung Terbit Kwitansi)</option>
+                <option value="Belum Lunas">Belum Lunas (Tagihan)</option>
+                <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Metode Pembayaran
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Catatan</label>
+            <input
+              type="text"
+              maxLength={300}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Opsional"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !selectedStudent}
+              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+            >
+              {saving ? 'Menyimpan...' : 'Simpan Transaksi'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface BulkBillModalProps {
+  isOpen: boolean;
+  students: StudentRecord[];
+  existingPayments: { studentId: string; paymentType: PaymentType; monthKey: string }[];
+  onClose: () => void;
+  onSuccess: (createdCount: number) => void;
+}
+
+export function BulkBillModal({
+  isOpen,
+  students,
+  existingPayments,
+  onClose,
+  onSuccess,
+}: BulkBillModalProps) {
+  const monthKeys = getRecentMonthKeys(12);
+  const initialMonth = getCurrentMonthKey();
+  const [paymentType, setPaymentType] = useState<PaymentType>('SPP Bulanan');
+  const [monthKey, setMonthKey] = useState(initialMonth);
+  const [period, setPeriod] = useState(getDefaultPeriod('SPP Bulanan', initialMonth));
+  const [creating, setCreating] = useState(false);
+
+  if (!isOpen) return null;
+
+  const existingSet = new Set(
+    existingPayments
+      .filter((p) => p.paymentType === paymentType && p.monthKey === monthKey)
+      .map((p) => p.studentId)
+  );
+  const pendingTargets = students.filter((s) => !existingSet.has(s.id));
+
+  const handleTypeChange = (nextType: PaymentType) => {
+    setPaymentType(nextType);
+    setPeriod(getDefaultPeriod(nextType, monthKey));
+  };
+
+  const handleMonthChange = (nextMonth: string) => {
+    setMonthKey(nextMonth);
+    if (paymentType === 'SPP Bulanan') {
+      setPeriod(formatMonthLabel(nextMonth));
+    }
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreating(true);
+    try {
+      const created = await generateBulkMonthlyBills({
+        students,
+        existingPayments: existingPayments as never[],
+        paymentType,
+        monthKey,
+        period,
+      });
+      onSuccess(created);
+      onClose();
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <h3 className="text-base font-semibold text-slate-900">
+            Terbitkan Tagihan Massal Siswa
+          </h3>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleGenerate} className="mt-4 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Jenis Pembayaran
+            </label>
+            <select
+              value={paymentType}
+              onChange={(e) => handleTypeChange(e.target.value as PaymentType)}
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              {PAYMENT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Bulan</label>
+            <select
+              value={monthKey}
+              onChange={(e) => handleMonthChange(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              {monthKeys.map((mk) => (
+                <option key={mk} value={mk}>
+                  {formatMonthLabel(mk)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Label Periode</label>
+            <input
+              type="text"
+              required
+              maxLength={60}
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
+            Akan menerbitkan tagihan baru untuk{' '}
+            <span className="font-bold text-slate-900">{pendingTargets.length} siswa</span> yang
+            belum memiliki tagihan {paymentType} pada {formatMonthLabel(monthKey)}. Total nominal
+            estimasi:{' '}
+            <span className="font-mono font-semibold text-emerald-800">
+              {formatRupiah(
+                pendingTargets.reduce((sum, s) => {
+                  const nom =
+                    paymentType === 'SPP Bulanan'
+                      ? s.sppNominal
+                      : paymentType === 'Uang Kegiatan Tahunan'
+                      ? s.kegiatanNominal
+                      : s.ekskulNominal;
+                  return sum + nom;
+                }, 0)
+              )}
+            </span>
+            .
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={creating || pendingTargets.length === 0}
+              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg"
+            >
+              {creating ? 'Menerbitkan...' : `Terbitkan ${pendingTargets.length} Tagihan`}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface EmployeeFormModalProps {
+  isOpen: boolean;
+  editingEmployee: EmployeeRecord | null;
+  onClose: () => void;
+  onSuccess?: (msg: string) => void;
+}
+
+export function EmployeeFormModal({
+  isOpen,
+  editingEmployee,
+  onClose,
+  onSuccess,
+}: EmployeeFormModalProps) {
+  const normalizedEditing = editingEmployee
+    ? normalizeEmployee(editingEmployee as EmployeeRecord & Record<string, unknown>)
+    : null;
+
+  const [name, setName] = useState(normalizedEditing?.name || '');
+  const [nip, setNip] = useState(normalizedEditing?.nip || '');
+  const [position, setPosition] = useState(normalizedEditing?.position || '');
+  const [category, setCategory] = useState<EmployeeCategory>(
+    normalizedEditing?.category || 'Tenaga Pendidik'
+  );
+  const [email, setEmail] = useState(normalizedEditing?.email || '');
+  const [waNumber, setWaNumber] = useState(normalizedEditing?.waNumber || '');
+  const [bankName, setBankName] = useState(normalizedEditing?.bankName || 'Bank BPD DIY');
+  const [bankAccount, setBankAccount] = useState(normalizedEditing?.bankAccount || '');
+
+  // 5 Komponen Penerimaan
+  const [baseSalary, setBaseSalary] = useState(normalizedEditing?.baseSalary ?? 3500000);
+  const [positionAllowance, setPositionAllowance] = useState(
+    normalizedEditing?.positionAllowance ?? 550000
+  );
+  const [riceAllowance, setRiceAllowance] = useState(normalizedEditing?.riceAllowance ?? 250000);
+  const [overtimeAllowance, setOvertimeAllowance] = useState(
+    normalizedEditing?.overtimeAllowance ?? 0
+  );
+  const [otherAllowance, setOtherAllowance] = useState(normalizedEditing?.otherAllowance ?? 100000);
+
+  // 6 Komponen Pengurang / Potongan
+  const [bpjsHealthDeduction, setBpjsHealthDeduction] = useState(
+    normalizedEditing?.bpjsHealthDeduction ?? 75000
+  );
+  const [bpjsEmploymentDeduction, setBpjsEmploymentDeduction] = useState(
+    normalizedEditing?.bpjsEmploymentDeduction ?? 65000
+  );
+  const [socialFundDeduction, setSocialFundDeduction] = useState(
+    normalizedEditing?.socialFundDeduction ?? 30000
+  );
+  const [savingsDeduction, setSavingsDeduction] = useState(
+    normalizedEditing?.savingsDeduction ?? 100000
+  );
+  const [loanDeduction, setLoanDeduction] = useState(normalizedEditing?.loanDeduction ?? 0);
+  const [otherDeduction, setOtherDeduction] = useState(normalizedEditing?.otherDeduction ?? 0);
+
+  const [status, setStatus] = useState<'Aktif' | 'Nonaktif'>(normalizedEditing?.status || 'Aktif');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!isOpen) return null;
+
+  const estimatedGross =
+    Math.max(0, baseSalary) +
+    Math.max(0, positionAllowance) +
+    Math.max(0, riceAllowance) +
+    Math.max(0, overtimeAllowance) +
+    Math.max(0, otherAllowance);
+
+  const estimatedDeductions =
+    Math.max(0, bpjsHealthDeduction) +
+    Math.max(0, bpjsEmploymentDeduction) +
+    Math.max(0, socialFundDeduction) +
+    Math.max(0, savingsDeduction) +
+    Math.max(0, loanDeduction) +
+    Math.max(0, otherDeduction);
+
+  const estimatedNet = Math.max(0, estimatedGross - estimatedDeductions);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!name.trim() || !position.trim()) {
+      setError('Nama pegawai dan jabatan wajib diisi.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await createOrUpdateEmployee(
+        {
+          id: editingEmployee?.id,
+          nip,
+          name,
+          position,
+          category,
+          email,
+          waNumber,
+          bankName,
+          bankAccount,
+          baseSalary,
+          positionAllowance,
+          riceAllowance,
+          overtimeAllowance,
+          otherAllowance,
+          bpjsHealthDeduction,
+          bpjsEmploymentDeduction,
+          socialFundDeduction,
+          savingsDeduction,
+          loanDeduction,
+          otherDeduction,
+          status,
+        },
+        editingEmployee || undefined
+      );
+      onSuccess?.(
+        editingEmployee
+          ? `Data pegawai ${name} berhasil diperbarui.`
+          : `Data pegawai ${name} berhasil ditambahkan.`
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data pegawai.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 my-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <h3 className="text-base font-semibold text-slate-900">
+            {editingEmployee
+              ? 'Edit Data Tenaga Pendidik / Kependidikan'
+              : 'Tambah Data GTK / Karyawan / Kepala Sekolah'}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Nama Lengkap &amp; Gelar *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Contoh: Yohanes Krisna Wibowo, S.Pd"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">NIP / NUPTK</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={nip}
+                onChange={(e) => setNip(e.target.value)}
+                placeholder="19870910201104"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Kategori *</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as EmployeeCategory)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                {EMPLOYEE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Jabatan *</label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={position}
+                onChange={(e) => setPosition(e.target.value)}
+                placeholder="Guru Kelas 4A / Staf TU"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'Aktif' | 'Nonaktif')}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="Aktif">Aktif</option>
+                <option value="Nonaktif">Nonaktif</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">No. WhatsApp</label>
+              <input
+                type="tel"
+                maxLength={30}
+                value={waNumber}
+                onChange={(e) => setWaNumber(e.target.value)}
+                placeholder="081234567890"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Email Google Pegawai
+              </label>
+              <input
+                type="email"
+                maxLength={200}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="pegawai@gmail.com"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Nama Bank</label>
+              <input
+                type="text"
+                maxLength={60}
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                placeholder="Bank BPD DIY / BRI / Mandiri"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Nomor Rekening Transfer
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={bankAccount}
+                onChange={(e) => setBankAccount(e.target.value)}
+                placeholder="001221009914"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 space-y-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-900 mb-2">
+                Komponen Penerimaan Tetap (IDR)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Gaji Pokok</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={baseSalary}
+                    onChange={(e) => setBaseSalary(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Jabatan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={positionAllowance}
+                    onChange={(e) => setPositionAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Beras</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={riceAllowance}
+                    onChange={(e) => setRiceAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Jam Tambahan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={overtimeAllowance}
+                    onChange={(e) => setOvertimeAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Lainnya</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={otherAllowance}
+                    onChange={(e) => setOtherAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-red-700 mb-2">
+                Komponen Pengurang / Potongan Tetap (IDR)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    Potongan BPJS Kesehatan
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bpjsHealthDeduction}
+                    onChange={(e) => setBpjsHealthDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    BPJS Ketenagakerjaan
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bpjsEmploymentDeduction}
+                    onChange={(e) => setBpjsEmploymentDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Dana Sosial</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={socialFundDeduction}
+                    onChange={(e) => setSocialFundDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tabungan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={savingsDeduction}
+                    onChange={(e) => setSavingsDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Kasbon</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={loanDeduction}
+                    onChange={(e) => setLoanDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Potongan Lainnya</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={otherDeduction}
+                    onChange={(e) => setOtherDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <span className="text-slate-600">Total Penerimaan Kotor:</span>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatRupiah(estimatedGross)}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-600">Total Potongan:</span>
+                <div className="font-mono font-semibold text-red-700 tabular-nums">
+                  - {formatRupiah(estimatedDeductions)}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-700">Estimasi Take-Home Pay:</span>
+                <div className="font-mono font-bold text-emerald-800 tabular-nums">
+                  {formatRupiah(estimatedNet)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+            >
+              {saving ? 'Menyimpan...' : 'Simpan Data Pegawai'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface PayrollFormModalProps {
+  isOpen: boolean;
+  employees: EmployeeRecord[];
+  editingPayroll: PayrollRecord | null;
+  onClose: () => void;
+  onSuccess?: (msg: string) => void;
+}
+
+export function PayrollFormModal({
+  isOpen,
+  employees,
+  editingPayroll,
+  onClose,
+  onSuccess,
+}: PayrollFormModalProps) {
+  const monthKeys = getRecentMonthKeys(12);
+  const initialMonth = editingPayroll?.monthKey || getCurrentMonthKey();
+  const initialEmployee =
+    employees.find((e) => e.id === editingPayroll?.employeeId) || employees[0] || null;
+  const initialEmpNorm = initialEmployee
+    ? normalizeEmployee(initialEmployee as EmployeeRecord & Record<string, unknown>)
+    : null;
+  const initialPayrollNorm = editingPayroll
+    ? normalizePayroll(editingPayroll as PayrollRecord & Record<string, unknown>)
+    : null;
+
+  const [employeeId, setEmployeeId] = useState(initialEmployee?.id || '');
+  const [monthKey, setMonthKey] = useState(initialMonth);
+  const [period, setPeriod] = useState(
+    initialPayrollNorm?.period || formatMonthLabel(initialMonth)
+  );
+
+  // 5 Komponen Penerimaan
+  const [baseSalary, setBaseSalary] = useState(
+    initialPayrollNorm?.baseSalary ?? initialEmpNorm?.baseSalary ?? 0
+  );
+  const [positionAllowance, setPositionAllowance] = useState(
+    initialPayrollNorm?.positionAllowance ?? initialEmpNorm?.positionAllowance ?? 0
+  );
+  const [riceAllowance, setRiceAllowance] = useState(
+    initialPayrollNorm?.riceAllowance ?? initialEmpNorm?.riceAllowance ?? 0
+  );
+  const [overtimeAllowance, setOvertimeAllowance] = useState(
+    initialPayrollNorm?.overtimeAllowance ?? initialEmpNorm?.overtimeAllowance ?? 0
+  );
+  const [otherAllowance, setOtherAllowance] = useState(
+    initialPayrollNorm?.otherAllowance ?? initialEmpNorm?.otherAllowance ?? 0
+  );
+
+  // 6 Komponen Pengurang / Potongan
+  const [bpjsHealthDeduction, setBpjsHealthDeduction] = useState(
+    initialPayrollNorm?.bpjsHealthDeduction ?? initialEmpNorm?.bpjsHealthDeduction ?? 0
+  );
+  const [bpjsEmploymentDeduction, setBpjsEmploymentDeduction] = useState(
+    initialPayrollNorm?.bpjsEmploymentDeduction ?? initialEmpNorm?.bpjsEmploymentDeduction ?? 0
+  );
+  const [socialFundDeduction, setSocialFundDeduction] = useState(
+    initialPayrollNorm?.socialFundDeduction ?? initialEmpNorm?.socialFundDeduction ?? 0
+  );
+  const [savingsDeduction, setSavingsDeduction] = useState(
+    initialPayrollNorm?.savingsDeduction ?? initialEmpNorm?.savingsDeduction ?? 0
+  );
+  const [loanDeduction, setLoanDeduction] = useState(
+    initialPayrollNorm?.loanDeduction ?? initialEmpNorm?.loanDeduction ?? 0
+  );
+  const [otherDeduction, setOtherDeduction] = useState(
+    initialPayrollNorm?.otherDeduction ?? initialEmpNorm?.otherDeduction ?? 0
+  );
+
+  const [status, setStatus] = useState<PayrollStatus>(
+    initialPayrollNorm?.status || 'Dibayarkan'
+  );
+  const [notes, setNotes] = useState(initialPayrollNorm?.notes || '');
+  const [saving, setSaving] = useState(false);
+
+  if (!isOpen) return null;
+
+  const selectedEmployee = employees.find((e) => e.id === employeeId) || employees[0] || null;
+
+  const gross =
+    Math.max(0, baseSalary) +
+    Math.max(0, positionAllowance) +
+    Math.max(0, riceAllowance) +
+    Math.max(0, overtimeAllowance) +
+    Math.max(0, otherAllowance);
+
+  const totalDeduction =
+    Math.max(0, bpjsHealthDeduction) +
+    Math.max(0, bpjsEmploymentDeduction) +
+    Math.max(0, socialFundDeduction) +
+    Math.max(0, savingsDeduction) +
+    Math.max(0, loanDeduction) +
+    Math.max(0, otherDeduction);
+
+  const net = Math.max(0, gross - totalDeduction);
+
+  const handleEmployeeChange = (nextId: string) => {
+    setEmployeeId(nextId);
+    const nextEmpRaw = employees.find((e) => e.id === nextId);
+    if (nextEmpRaw && !editingPayroll) {
+      const nextEmp = normalizeEmployee(nextEmpRaw as EmployeeRecord & Record<string, unknown>);
+      setBaseSalary(nextEmp.baseSalary);
+      setPositionAllowance(nextEmp.positionAllowance);
+      setRiceAllowance(nextEmp.riceAllowance);
+      setOvertimeAllowance(nextEmp.overtimeAllowance);
+      setOtherAllowance(nextEmp.otherAllowance);
+      setBpjsHealthDeduction(nextEmp.bpjsHealthDeduction);
+      setBpjsEmploymentDeduction(nextEmp.bpjsEmploymentDeduction);
+      setSocialFundDeduction(nextEmp.socialFundDeduction);
+      setSavingsDeduction(nextEmp.savingsDeduction);
+      setLoanDeduction(nextEmp.loanDeduction);
+      setOtherDeduction(nextEmp.otherDeduction);
+    }
+  };
+
+  const handleMonthChange = (nextMonth: string) => {
+    setMonthKey(nextMonth);
+    setPeriod(formatMonthLabel(nextMonth));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEmployee) return;
+    setSaving(true);
+    try {
+      await createOrUpdatePayroll(
+        {
+          id: editingPayroll?.id,
+          employee: selectedEmployee,
+          monthKey,
+          period,
+          baseSalary,
+          positionAllowance,
+          riceAllowance,
+          overtimeAllowance,
+          otherAllowance,
+          bpjsHealthDeduction,
+          bpjsEmploymentDeduction,
+          socialFundDeduction,
+          savingsDeduction,
+          loanDeduction,
+          otherDeduction,
+          status,
+          notes,
+        },
+        editingPayroll || undefined
+      );
+      onSuccess?.(`Slip gaji ${selectedEmployee.name} (${period}) berhasil disimpan.`);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 my-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <h3 className="text-base font-semibold text-slate-900">
+            {editingPayroll ? 'Edit Slip Gaji Pegawai' : 'Buat Slip Gaji Pegawai'}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Pegawai *</label>
+              <select
+                value={selectedEmployee?.id || ''}
+                onChange={(e) => handleEmployeeChange(e.target.value)}
+                disabled={Boolean(editingPayroll)}
+                required
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} · {emp.position}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Bulan Gaji *</label>
+              <select
+                value={monthKey}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                disabled={Boolean(editingPayroll)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
+              >
+                {monthKeys.map((mk) => (
+                  <option key={mk} value={mk}>
+                    {formatMonthLabel(mk)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Label Periode *</label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-200 space-y-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-900 mb-2">
+                Komponen Penerimaan (IDR)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Gaji Pokok</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={baseSalary}
+                    onChange={(e) => setBaseSalary(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Jabatan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={positionAllowance}
+                    onChange={(e) => setPositionAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Beras</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={riceAllowance}
+                    onChange={(e) => setRiceAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Jam Tambahan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={overtimeAllowance}
+                    onChange={(e) => setOvertimeAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tunj. Lainnya</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={otherAllowance}
+                    onChange={(e) => setOtherAllowance(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-red-700 mb-2">
+                Komponen Pengurang / Potongan (IDR)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    Potongan BPJS Kesehatan
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bpjsHealthDeduction}
+                    onChange={(e) => setBpjsHealthDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    BPJS Ketenagakerjaan
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bpjsEmploymentDeduction}
+                    onChange={(e) => setBpjsEmploymentDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Dana Sosial</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={socialFundDeduction}
+                    onChange={(e) => setSocialFundDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Tabungan</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={savingsDeduction}
+                    onChange={(e) => setSavingsDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Kasbon</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={loanDeduction}
+                    onChange={(e) => setLoanDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Potongan Lainnya</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={otherDeduction}
+                    onChange={(e) => setOtherDeduction(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status Pencairan</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as PayrollStatus)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="Dibayarkan">Dibayarkan (Langsung Terbit Slip Sah)</option>
+                <option value="Draft">Draft (Belum Dicairkan)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Catatan</label>
+              <input
+                type="text"
+                maxLength={300}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Opsional"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {selectedEmployee && (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <span className="text-slate-600">Total Gaji Kotor:</span>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                  {formatRupiah(gross)}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-600">Total Potongan:</span>
+                <div className="font-mono font-semibold text-red-700 tabular-nums">
+                  - {formatRupiah(totalDeduction)}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-700">Gaji Bersih Diterima:</span>
+                <div className="font-mono font-bold text-emerald-800 tabular-nums">
+                  {formatRupiah(net)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !selectedEmployee}
+              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
+            >
+              {saving ? 'Menyimpan...' : 'Simpan Slip Gaji'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
