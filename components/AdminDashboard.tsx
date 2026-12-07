@@ -98,6 +98,7 @@ import {
   CsvUploadModal,
   EmployeeFormModal,
   PaymentFormModal,
+  PayrollExcelUploadModal,
   PayrollFormModal,
   StudentFormModal,
 } from './AdminModals';
@@ -112,7 +113,15 @@ type AdminTab =
   | 'verifikasi';
 
 export function AdminDashboard() {
-  const { firebaseUser, userProfile, authReady, isAdmin, signOutUser } = useAuth();
+  const {
+    firebaseUser,
+    userProfile,
+    authReady,
+    isAdmin,
+    isSuperAdmin,
+    canUploadPayrollExcel,
+    signOutUser,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('ringkasan');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -163,6 +172,7 @@ export function AdminDashboard() {
   const [editingEmployee, setEditingEmployee] = useState<EmployeeRecord | null>(null);
   const [payrollModalOpen, setPayrollModalOpen] = useState(false);
   const [editingPayroll, setEditingPayroll] = useState<PayrollRecord | null>(null);
+  const [payrollExcelModalOpen, setPayrollExcelModalOpen] = useState(false);
   const [selectedSlip, setSelectedSlip] = useState<PayrollRecord | null>(null);
   const [generatingBulkPayroll, setGeneratingBulkPayroll] = useState(false);
   const [selectedEmpForUser, setSelectedEmpForUser] = useState<Record<string, string>>({});
@@ -1880,6 +1890,16 @@ export function AdminDashboard() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {canUploadPayrollExcel && (
+                      <button
+                        type="button"
+                        onClick={() => setPayrollExcelModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload Excel Gaji
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1999,6 +2019,17 @@ export function AdminDashboard() {
                       <Download className="w-3.5 h-3.5" />
                       Rekap PDF
                     </button>
+
+                    {canUploadPayrollExcel && (
+                      <button
+                        type="button"
+                        onClick={() => setPayrollExcelModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload Excel Gaji
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -2492,6 +2523,28 @@ export function AdminDashboard() {
             setEditingPayroll(null);
           }}
           onSuccess={(msg) => showToast(msg)}
+        />
+      )}
+
+      {payrollExcelModalOpen && canUploadPayrollExcel && (
+        <PayrollExcelUploadModal
+          isOpen={payrollExcelModalOpen}
+          canAccess={canUploadPayrollExcel}
+          isSuperAdmin={isSuperAdmin}
+          defaultMonthKey={payrollMonthFilter}
+          employees={employees}
+          existingPayrolls={payrolls}
+          onClose={() => setPayrollExcelModalOpen(false)}
+          onSuccess={({ importedCount, newEmployeesCount, updatedSlipsCount }) => {
+            const parts: string[] = [`${importedCount} slip gaji berhasil diimpor dari Excel`];
+            if (newEmployeesCount > 0) {
+              parts.push(`${newEmployeesCount} profil pegawai baru dibuat otomatis`);
+            }
+            if (updatedSlipsCount > 0) {
+              parts.push(`${updatedSlipsCount} slip diperbarui`);
+            }
+            showToast(`${parts.join(' · ')}.`);
+          }}
         />
       )}
     </div>

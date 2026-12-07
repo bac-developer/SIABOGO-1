@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Download, Upload, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import {
   EMPLOYEE_CATEGORIES,
   EmployeeCategory,
@@ -32,8 +32,14 @@ import {
   createOrUpdateStudent,
   createPaymentRecord,
   generateBulkMonthlyBills,
+  importPayrollsBatch,
   importStudentsBatch,
 } from '@/lib/firestoreService';
+import {
+  downloadPayrollExcelTemplate,
+  ParsedExcelPayrollRow,
+  parsePayrollExcelFile,
+} from '@/lib/payrollExcel';
 
 interface StudentFormModalProps {
   isOpen: boolean;
@@ -1749,6 +1755,303 @@ export function PayrollFormModal({
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+interface PayrollExcelUploadModalProps {
+  isOpen: boolean;
+  canAccess: boolean;
+  isSuperAdmin: boolean;
+  defaultMonthKey: string;
+  employees: EmployeeRecord[];
+  existingPayrolls: PayrollRecord[];
+  onClose: () => void;
+  onSuccess: (summary: {
+    importedCount: number;
+    newEmployeesCount: number;
+    updatedSlipsCount: number;
+  }) => void;
+}
+
+export function PayrollExcelUploadModal({
+  isOpen,
+  canAccess,
+  isSuperAdmin,
+  defaultMonthKey,
+  employees,
+  existingPayrolls,
+  onClose,
+  onSuccess,
+}: PayrollExcelUploadModalProps) {
+  const monthKeys = getRecentMonthKeys(12);
+  const [selectedMonth, setSelectedMonth] = useState(defaultMonthKey || getCurrentMonthKey());
+  const [fileName, setFileName] = useState('');
+  const [sheetName, setSheetName] = useState('');
+  const [parsedRows, setParsedRows] = useState<ParsedExcelPayrollRow[]>([]);
+  const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
+
+  if (!isOpen) return null;
+
+  const empNipSet = new Set(
+    employees.filter((e) => e.nip.trim()).map((e) => e.nip.trim().toLowerCase())
+  );
+  const empNameSet = new Set(
+    employees.filter((e) => e.name.trim()).map((e) => e.name.trim().toLowerCase())
+  );
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canAccess) return;
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileName(file.name);
+    try {
+      const buffer = await file.arrayBuffer();
+      const res = parsePayrollExcelFile(buffer, selectedMonth);
+      setParsedRows(res.rows);
+      setParseErrors(res.errors);
+      setSheetName(res.sheetName);
+    } catch {
+      setParsedRows([]);
+      setParseErrors(['Gagal membaca file Excel yang dipilih.']);
+    }
+  };
+
+  const handleImport = async () => {
+    if (!canAccess || parsedRows.length === 0) return;
+    setImporting(true);
+    try {
+      const summary = await importPayrollsBatch({
+        rows: parsedRows,
+        existingEmployees: employees,
+        existingPayrolls,
+      });
+      setParsedRows([]);
+      setParseErrors([]);
+      setFileName('');
+      onSuccess(summary);
+      onClose();
+    } catch (err) {
+      setParseErrors([
+        err instanceof Error ? err.message : 'Gagal mengimpor data penggajian ke database.',
+      ]);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const totalGrossPreview = parsedRows.reduce((s, r) => s + r.grossSalary, 0);
+  const totalDeductionPreview = parsedRows.reduce((s, r) => s + r.totalDeduction, 0);
+  const totalNetPreview = parsedRows.reduce((s, r) => s + r.netSalary, 0);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full p-6 my-auto">
+        <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                Upload Data Penggajian (Excel)
+              </h3>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                <ShieldCheck className="w-3 h-3" />
+                {isSuperAdmin ? 'Khusus Superadmin' : 'Khusus Admin Tata Usaha (TU)'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Unggah file Excel (.xlsx / .xls / .csv) berisi 5 komponen penerimaan dan 6 komponen
+              potongan. Fitur ini dibatasi hanya untuk akun Tata Usaha (TU) dan Superadmin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {!canAccess ? (
+          <div className="mt-5 p-4 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">Akses Ditolak</div>
+              <div className="mt-0.5">
+                Fitur upload data penggajian Excel hanya dapat dilakukan oleh akun Tata Usaha (TU)
+                atau Superadmin yang terverifikasi.
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Bulan Default (bila kolom Bulan kosong)
+                  </label>
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  >
+                    {monthKeys.map((mk) => (
+                      <option key={mk} value={mk}>
+                        {formatMonthLabel(mk)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => downloadPayrollExcelTemplate(selectedMonth)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-800 bg-white border border-emerald-700/40 rounded-lg hover:bg-emerald-50 whitespace-nowrap self-start sm:self-end"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Unduh Template Excel (.xlsx)
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-6 cursor-pointer hover:border-emerald-700 transition-colors bg-white">
+                <FileSpreadsheet className="w-7 h-7 text-emerald-700 mb-2" />
+                <span className="text-sm font-medium text-slate-700 text-center">
+                  {fileName ? `File dipilih: ${fileName}` : 'Pilih file Excel Penggajian (.xlsx / .xls / .csv)'}
+                </span>
+                <span className="text-xs text-slate-500 mt-1 text-center">
+                  Sistem akan mencocokkan pegawai berdasarkan NIP atau Nama, atau membuat profil GTK
+                  baru secara otomatis.
+                </span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {parseErrors.length > 0 && (
+              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 space-y-1 max-h-32 overflow-auto">
+                {parseErrors.map((err, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{err}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {parsedRows.length > 0 && (
+              <div className="mt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {parsedRows.length} baris penggajian siap diimpor
+                      {sheetName ? ` (Sheet: ${sheetName})` : ''}
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-600 tabular-nums">
+                    Kotor: {formatRupiah(totalGrossPreview)} · Potongan:{' '}
+                    <span className="text-red-700">- {formatRupiah(totalDeductionPreview)}</span> ·
+                    Bersih:{' '}
+                    <span className="font-bold text-emerald-800">
+                      {formatRupiah(totalNetPreview)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="max-h-64 overflow-auto border border-slate-200 rounded-lg">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">Pegawai</th>
+                        <th className="py-2 px-3">Keterangan Data</th>
+                        <th className="py-2 px-3">Periode</th>
+                        <th className="py-2 px-3 text-right">Gaji Kotor</th>
+                        <th className="py-2 px-3 text-right">Potongan</th>
+                        <th className="py-2 px-3 text-right">Gaji Bersih</th>
+                        <th className="py-2 px-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {parsedRows.map((r) => {
+                        const isMatched =
+                          (r.nip.trim() && empNipSet.has(r.nip.trim().toLowerCase())) ||
+                          empNameSet.has(r.employeeName.trim().toLowerCase());
+                        return (
+                          <tr key={`${r.rowNumber}_${r.employeeName}`}>
+                            <td className="py-2 px-3">
+                              <div className="font-medium text-slate-900">{r.employeeName}</div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                NIP {r.nip || '-'} · {r.position}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3">
+                              {isMatched ? (
+                                <span className="text-[11px] font-medium text-emerald-700">
+                                  Pegawai Terdaftar
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-medium text-amber-700">
+                                  Buat Profil GTK Baru
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">{r.period}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">
+                              {formatRupiah(r.grossSalary)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono text-red-700 tabular-nums">
+                              - {formatRupiah(r.totalDeduction)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                              {formatRupiah(r.netSalary)}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap font-medium">
+                              {r.status}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="flex items-center justify-end gap-2 mt-6 pt-3 border-t border-slate-200">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+          >
+            Batal
+          </button>
+          {canAccess && (
+            <button
+              type="button"
+              disabled={parsedRows.length === 0 || importing}
+              onClick={handleImport}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {importing ? 'Mengimpor...' : `Impor ${parsedRows.length} Data Gaji`}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

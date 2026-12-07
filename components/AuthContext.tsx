@@ -47,6 +47,8 @@ interface AuthContextValue {
   intendedRole: LoginRoleIntent;
   setIntendedRole: (role: LoginRoleIntent) => void;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
+  canUploadPayrollExcel: boolean;
   isApprovedStaffOrPrincipal: boolean;
   isPendingVerification: boolean;
   isRejectedVerification: boolean;
@@ -620,13 +622,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, userProfile]
   );
 
+  const isSuperAdmin =
+    Boolean(firebaseUser) &&
+    Boolean(firebaseUser?.emailVerified) &&
+    SCHOOL_INFO.superAdminEmails.some(
+      (e) => e.toLowerCase() === (firebaseUser?.email || '').toLowerCase()
+    );
+
   const isAdmin =
     Boolean(firebaseUser) &&
-    (userProfile?.role === 'admin' ||
-      (SCHOOL_INFO.superAdminEmails.some(
-        (e) => e.toLowerCase() === (firebaseUser?.email || '').toLowerCase()
-      ) &&
-        Boolean(firebaseUser?.emailVerified)));
+    (userProfile?.role === 'admin' || isSuperAdmin);
+
+  const canUploadPayrollExcel =
+    Boolean(firebaseUser) &&
+    isAdmin &&
+    (isSuperAdmin || userProfile?.role === 'admin');
 
   const isStaffOrPrincipal =
     userProfile?.role === 'staff' || userProfile?.role === 'principal';
@@ -671,6 +681,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         intendedRole,
         setIntendedRole,
         isAdmin,
+        isSuperAdmin,
+        canUploadPayrollExcel,
         isApprovedStaffOrPrincipal,
         isPendingVerification,
         isRejectedVerification,

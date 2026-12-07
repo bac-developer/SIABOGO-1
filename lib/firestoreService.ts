@@ -1016,6 +1016,252 @@ export async function generateBulkMonthlyPayrolls(params: {
   }
 }
 
+export interface ExcelPayrollImportItem {
+  nip: string;
+  employeeName: string;
+  category: EmployeeCategory;
+  position: string;
+  monthKey: string;
+  period: string;
+  status: PayrollStatus;
+  bankName: string;
+  bankAccount: string;
+  baseSalary: number;
+  positionAllowance: number;
+  riceAllowance: number;
+  overtimeAllowance: number;
+  otherAllowance: number;
+  grossSalary: number;
+  bpjsHealthDeduction: number;
+  bpjsEmploymentDeduction: number;
+  socialFundDeduction: number;
+  savingsDeduction: number;
+  loanDeduction: number;
+  otherDeduction: number;
+  totalDeduction: number;
+  netSalary: number;
+  notes: string;
+}
+
+export async function importPayrollsBatch(params: {
+  rows: ExcelPayrollImportItem[];
+  existingEmployees: EmployeeRecord[];
+  existingPayrolls: PayrollRecord[];
+}): Promise<{
+  importedCount: number;
+  newEmployeesCount: number;
+  updatedSlipsCount: number;
+}> {
+  if (params.rows.length === 0) {
+    return { importedCount: 0, newEmployeesCount: 0, updatedSlipsCount: 0 };
+  }
+
+  const empByNip = new Map<string, EmployeeRecord>();
+  const empByName = new Map<string, EmployeeRecord>();
+  for (const rawEmp of params.existingEmployees) {
+    const emp = normalizeEmployee(rawEmp as EmployeeRecord & Record<string, unknown>);
+    if (emp.nip.trim()) {
+      empByNip.set(emp.nip.trim().toLowerCase(), emp);
+    }
+    if (emp.name.trim()) {
+      empByName.set(emp.name.trim().toLowerCase(), emp);
+    }
+  }
+
+  const existingPayrollMap = new Map<string, PayrollRecord>();
+  for (const p of params.existingPayrolls) {
+    existingPayrollMap.set(p.id, p);
+  }
+
+  // Step 1: Identify & create any missing employees FIRST so Firestore rules `exists(/employees/{id})` passes
+  const newEmployeesToCreate: EmployeeRecord[] = [];
+  const resolvedEmployeeForRow: EmployeeRecord[] = [];
+
+  for (const row of params.rows) {
+    const nipKey = row.nip.trim().toLowerCase();
+    const nameKey = row.employeeName.trim().toLowerCase();
+
+    let matched =
+      (nipKey ? empByNip.get(nipKey) : undefined) || empByName.get(nameKey);
+
+    if (!matched) {
+      const empId = sanitizeId(
+        `emp_${row.nip || row.employeeName.toLowerCase().replace(/\s+/g, '_')}`
+      );
+      matched = {
+        id: empId,
+        nip: clampString(row.nip, MAX_LENGTHS.nip),
+        name: clampString(row.employeeName, MAX_LENGTHS.name),
+        position: clampString(row.position || 'Guru / Karyawan', MAX_LENGTHS.position),
+        category: row.category,
+        email: '',
+        waNumber: '',
+        bankName: clampString(row.bankName || 'Bank BPD DIY', MAX_LENGTHS.bankName),
+        bankAccount: clampString(row.bankAccount, MAX_LENGTHS.bankAccount),
+        userUid: '',
+        baseSalary: Math.max(0, row.baseSalary),
+        positionAllowance: Math.max(0, row.positionAllowance),
+        riceAllowance: Math.max(0, row.riceAllowance),
+        overtimeAllowance: Math.max(0, row.overtimeAllowance),
+        otherAllowance: Math.max(0, row.otherAllowance),
+        bpjsHealthDeduction: Math.max(0, row.bpjsHealthDeduction),
+        bpjsEmploymentDeduction: Math.max(0, row.bpjsEmploymentDeduction),
+        socialFundDeduction: Math.max(0, row.socialFundDeduction),
+        savingsDeduction: Math.max(0, row.savingsDeduction),
+        loanDeduction: Math.max(0, row.loanDeduction),
+        otherDeduction: Math.max(0, row.otherDeduction),
+        status: 'Aktif',
+      };
+      newEmployeesToCreate.push(matched);
+      if (nipKey) empByNip.set(nipKey, matched);
+      if (nameKey) empByName.set(nameKey, matched);
+    }
+
+    resolvedEmployeeForRow.push(matched);
+  }
+
+  if (newEmployeesToCreate.length > 0) {
+    const empChunkSize = 150;
+    for (let i = 0; i < newEmployeesToCreate.length; i += empChunkSize) {
+      const chunk = newEmployeesToCreate.slice(i, i + empChunkSize);
+      const empBatch = writeBatch(db);
+
+      for (const emp of chunk) {
+        empBatch.set(doc(db, 'employees', emp.id), {
+          nip: emp.nip,
+          name: emp.name,
+          position: emp.position,
+          category: emp.category,
+          email: '',
+          waNumber: '',
+          bankName: emp.bankName,
+          bankAccount: emp.bankAccount,
+          userUid: '',
+          baseSalary: emp.baseSalary,
+          positionAllowance: emp.positionAllowance,
+          riceAllowance: emp.riceAllowance,
+          overtimeAllowance: emp.overtimeAllowance,
+          otherAllowance: emp.otherAllowance,
+          bpjsHealthDeduction: emp.bpjsHealthDeduction,
+          bpjsEmploymentDeduction: emp.bpjsEmploymentDeduction,
+          socialFundDeduction: emp.socialFundDeduction,
+          savingsDeduction: emp.savingsDeduction,
+          loanDeduction: emp.loanDeduction,
+          otherDeduction: emp.otherDeduction,
+          status: 'Aktif',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        empBatch.set(doc(db, 'staffDirectory', emp.id), {
+          employeeId: emp.id,
+          nip: emp.nip,
+          name: emp.name,
+          position: emp.position,
+          category: emp.category,
+          isLinked: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      try {
+        await empBatch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'employees');
+      }
+    }
+  }
+
+  // Step 2: Upsert payroll slips in chunks (deduplicating same employeeId + monthKey within the upload)
+  const dedupedPayrolls = new Map<
+    string,
+    { row: ExcelPayrollImportItem; emp: EmployeeRecord }
+  >();
+  params.rows.forEach((row, idx) => {
+    const emp = resolvedEmployeeForRow[idx];
+    const payrollId = sanitizeId(`slip_${emp.id}_${row.monthKey}`);
+    dedupedPayrolls.set(payrollId, { row, emp });
+  });
+
+  const entries = Array.from(dedupedPayrolls.entries());
+  const payrollChunkSize = 150;
+  let importedCount = 0;
+  let updatedSlipsCount = 0;
+  const nowIso = new Date().toISOString();
+
+  for (let i = 0; i < entries.length; i += payrollChunkSize) {
+    const chunk = entries.slice(i, i + payrollChunkSize);
+    const batch = writeBatch(db);
+
+    chunk.forEach(([payrollId, { row, emp }], localIdx) => {
+      const existingSlip = existingPayrollMap.get(payrollId);
+      const isPaid = row.status === 'Dibayarkan';
+      const slipPayload = {
+        employeeId: emp.id,
+        employeeName: clampString(emp.name, MAX_LENGTHS.name),
+        nip: clampString(row.nip || emp.nip, MAX_LENGTHS.nip),
+        position: clampString(row.position || emp.position, MAX_LENGTHS.position),
+        category: row.category || emp.category,
+        monthKey: clampString(row.monthKey, MAX_LENGTHS.monthKey),
+        period: clampString(row.period || formatMonthLabel(row.monthKey), MAX_LENGTHS.period),
+        slipNumber:
+          existingSlip?.slipNumber ||
+          generateSlipNumber(row.monthKey, String(201 + i + localIdx)),
+        baseSalary: Math.max(0, row.baseSalary),
+        positionAllowance: Math.max(0, row.positionAllowance),
+        riceAllowance: Math.max(0, row.riceAllowance),
+        overtimeAllowance: Math.max(0, row.overtimeAllowance),
+        otherAllowance: Math.max(0, row.otherAllowance),
+        grossSalary: Math.max(0, row.grossSalary),
+        bpjsHealthDeduction: Math.max(0, row.bpjsHealthDeduction),
+        bpjsEmploymentDeduction: Math.max(0, row.bpjsEmploymentDeduction),
+        socialFundDeduction: Math.max(0, row.socialFundDeduction),
+        savingsDeduction: Math.max(0, row.savingsDeduction),
+        loanDeduction: Math.max(0, row.loanDeduction),
+        otherDeduction: Math.max(0, row.otherDeduction),
+        totalDeduction: Math.max(0, row.totalDeduction),
+        netSalary: Math.max(0, row.netSalary),
+        bankName: clampString(row.bankName || emp.bankName, MAX_LENGTHS.bankName),
+        bankAccount: clampString(row.bankAccount || emp.bankAccount, MAX_LENGTHS.bankAccount),
+        status: row.status,
+        paidAt: isPaid ? existingSlip?.paidAt || nowIso : '',
+        notes: clampString(row.notes, MAX_LENGTHS.notes),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (existingSlip) {
+        batch.update(doc(db, 'payrolls', payrollId), {
+          ...slipPayload,
+          functionalAllowance: deleteField(),
+          transportAllowance: deleteField(),
+          bonus: deleteField(),
+          bpjsDeduction: deleteField(),
+        });
+        updatedSlipsCount++;
+      } else {
+        batch.set(doc(db, 'payrolls', payrollId), {
+          ...slipPayload,
+          createdAt: serverTimestamp(),
+        });
+      }
+      importedCount++;
+    });
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'payrolls');
+    }
+  }
+
+  return {
+    importedCount,
+    newEmployeesCount: newEmployeesToCreate.length,
+    updatedSlipsCount,
+  };
+}
+
 export async function markPayrollPaid(payroll: PayrollRecord): Promise<void> {
   const norm = normalizePayroll(payroll as PayrollRecord & Record<string, unknown>);
   try {
