@@ -1,21 +1,18 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
+import Image from 'next/image';
 import {
   ArrowRight,
   Briefcase,
-  Building2,
-  CheckCircle2,
-  CreditCard,
-  FileCheck2,
+  Check,
   GraduationCap,
-  MessageSquare,
+  LogIn,
   ShieldCheck,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { LoginRoleIntent, useAuth } from './AuthContext';
-import { SCHOOL_INFO, VA_PREFIXES } from '@/lib/types';
 
 const ROLE_OPTIONS: Array<{
   id: LoginRoleIntent;
@@ -26,7 +23,7 @@ const ROLE_OPTIONS: Array<{
   {
     id: 'parent',
     title: 'Orang Tua Siswa',
-    subtitle: 'Pantau tagihan, VA siswa & kwitansi PDF',
+    subtitle: 'Pantau tagihan, VA siswa & kwitansi',
     icon: <Users className="w-4 h-4" />,
   },
   {
@@ -38,7 +35,7 @@ const ROLE_OPTIONS: Array<{
   {
     id: 'principal',
     title: 'Kepala Sekolah',
-    subtitle: 'Slip gaji & rekap laporan keuangan sekolah',
+    subtitle: 'Slip gaji & rekap laporan sekolah',
     icon: <GraduationCap className="w-4 h-4" />,
   },
   {
@@ -51,269 +48,145 @@ const ROLE_OPTIONS: Array<{
 
 export function LandingPortal() {
   const { signInWithGoogle, loadingAuth, authError, intendedRole, setIntendedRole } = useAuth();
+  const [logoError, setLogoError] = useState(false);
 
   const activeRoleOption = ROLE_OPTIONS.find((r) => r.id === intendedRole) || ROLE_OPTIONS[0];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
-          <a
-            href="#beranda"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex items-center justify-center p-4 sm:p-8 lg:p-12 relative overflow-hidden">
+      {/* Subtle architectural dot backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:24px_24px] opacity-40"
+      />
+
+      <main className="relative z-10 w-full max-w-5xl bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        {/* Left Identity Panel: Official School Logo & Portal Title */}
+        <section className="lg:col-span-5 bg-gradient-to-br from-[#0F2942] via-[#133857] to-[#0B4F3C] text-white p-8 sm:p-10 lg:p-12 flex flex-col items-center justify-center text-center">
+          <div className="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-white p-2.5 shadow-md ring-4 ring-white/15 flex items-center justify-center shrink-0">
+            {!logoError ? (
+              <Image
+                src="/logo-bogota.png"
+                alt="Logo SD BOPKRI Gondolayu Yogyakarta"
+                width={144}
+                height={144}
+                referrerPolicy="no-referrer"
+                priority
+                onError={() => setLogoError(true)}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <div className="w-full h-full rounded-full bg-emerald-50 flex flex-col items-center justify-center text-[#0F2942]">
+                <ShieldCheck className="w-10 h-10 text-emerald-700" />
+                <span className="text-[11px] font-bold tracking-tight mt-1">BOGOTA</span>
+              </div>
+            )}
+          </div>
+
+          <h1 className="mt-7 text-2xl sm:text-3xl font-bold tracking-tight text-white text-balance">
             SIABOGO
-          </a>
+          </h1>
+          <p className="mt-2 text-sm font-semibold tracking-wide text-emerald-100">
+            SD BOPKRI GONDOLAYU YOGYAKARTA
+          </p>
+          <p className="mt-3 text-xs text-slate-200/85 max-w-xs leading-relaxed">
+            Sistem Informasi dan Administrasi Sekolah
+          </p>
+        </section>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#jenis-pembayaran" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Pembayaran Siswa
-            </a>
-            <a href="#penggajian" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Penggajian GTK
-            </a>
-            <a href="#kwitansi" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Kwitansi &amp; Slip PDF
-            </a>
-            <a href="#notifikasi" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Pengingat WA
-            </a>
-          </nav>
+        {/* Right Access Panel: Role Selection & Google Sign-In Only */}
+        <section className="lg:col-span-7 p-6 sm:p-10 lg:p-12 flex flex-col justify-center">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 text-balance">
+              Masuk ke Portal Sekolah
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-500">
+              Pilih peran akses masuk Anda, lalu lanjutkan dengan akun Google.
+            </p>
+          </div>
 
-          <div className="flex items-center shrink-0">
+          {/* Role Selection */}
+          <div className="mt-7">
+            <div className="text-xs font-semibold text-slate-700 mb-3">
+              Pilih Peran Akses Masuk
+            </div>
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+              role="radiogroup"
+              aria-label="Pilih Peran Akses Masuk"
+            >
+              {ROLE_OPTIONS.map((role) => {
+                const selected = intendedRole === role.id;
+                return (
+                  <button
+                    key={role.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setIntendedRole(role.id)}
+                    className={`group text-left p-4 rounded-xl border transition-all duration-150 flex items-start gap-3 min-h-[76px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 ${
+                      selected
+                        ? 'bg-emerald-50/70 border-emerald-700 text-slate-900'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50/60'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                        selected
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-slate-100 text-slate-500 group-hover:text-slate-700'
+                      }`}
+                    >
+                      {role.icon}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900 whitespace-nowrap truncate">
+                          {role.title}
+                        </span>
+                        {selected && (
+                          <Check className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                        {role.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {authError && (
+            <div
+              role="alert"
+              className="mt-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700"
+            >
+              {authError}
+            </div>
+          )}
+
+          {/* Primary Google Sign-In Action */}
+          <div className="mt-7">
             <button
               type="button"
               onClick={() => signInWithGoogle(intendedRole)}
               disabled={loadingAuth}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="w-full h-12 px-6 inline-flex items-center justify-center gap-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] disabled:opacity-60 rounded-xl transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 whitespace-nowrap"
             >
-              <span>{loadingAuth ? 'Menghubungkan...' : 'Masuk dengan Google'}</span>
-              <ArrowRight className="w-4 h-4" />
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>
+                {loadingAuth
+                  ? 'Menghubungkan akun Google...'
+                  : `Masuk dengan Google (${activeRoleOption.title})`}
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
-          </div>
-        </div>
-      </header>
-
-      <main id="beranda" className="flex-1">
-        {/* Hero Split */}
-        <section className="max-w-7xl mx-auto px-6 py-12 lg:py-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-            {/* Left Content */}
-            <div className="lg:col-span-7 flex flex-col justify-center">
-              <div className="text-xs font-medium text-emerald-800 tracking-wide mb-3">
-                {SCHOOL_INFO.schoolName} · {SCHOOL_INFO.portalFullName}
-              </div>
-
-              <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-slate-900 leading-[1.15] text-balance max-w-2xl">
-                Administrasi Keuangan Siswa &amp; Penggajian GTK Terpadu dalam Satu Portal
-              </h1>
-
-              <p className="mt-5 text-base text-slate-600 leading-relaxed max-w-xl">
-                Portal resmi untuk memantau tagihan SPP Bulanan, Uang Kegiatan Tahunan, dan Uang
-                Ekskul Per Semester beserta Virtual Account khusus siswa, serta pengelolaan gaji
-                dan slip gaji digital resmi bagi Guru, Karyawan, dan Kepala Sekolah.
-              </p>
-
-              {/* Role Selector */}
-              <div className="mt-7 max-w-xl">
-                <div className="text-xs font-semibold text-slate-700 mb-2.5">
-                  Pilih Peran Akses Masuk:
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {ROLE_OPTIONS.map((role) => {
-                    const selected = intendedRole === role.id;
-                    return (
-                      <button
-                        key={role.id}
-                        type="button"
-                        onClick={() => setIntendedRole(role.id)}
-                        className={`text-left p-3.5 rounded-xl border transition-colors flex items-start gap-3 ${
-                          selected
-                            ? 'bg-emerald-50 border-emerald-700 text-slate-900'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 shrink-0 ${
-                            selected ? 'text-emerald-700' : 'text-slate-400'
-                          }`}
-                        >
-                          {role.icon}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900">{role.title}</div>
-                          <div className="text-xs text-slate-500 mt-0.5">{role.subtitle}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {authError && (
-                <div className="mt-5 p-3.5 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 max-w-xl">
-                  {authError}
-                </div>
-              )}
-
-              <div className="mt-6 flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => signInWithGoogle(intendedRole)}
-                  disabled={loadingAuth}
-                  className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <span>
-                    {loadingAuth
-                      ? 'Menghubungkan Google...'
-                      : `Masuk sebagai ${activeRoleOption.title}`}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                <span className="text-xs text-slate-500">
-                  Pendaftaran Guru/Karyawan &amp; Kepala Sekolah memerlukan verifikasi Admin
-                </span>
-              </div>
-
-              <div className="mt-10 pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-6 max-w-xl">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Kasir Sekolah</div>
-                  <div className="text-xs text-slate-600 mt-1">{SCHOOL_INFO.signatories.kasir.name}</div>
-                </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Bendahara</div>
-                  <div className="text-xs text-slate-600 mt-1">{SCHOOL_INFO.signatories.bendahara.name}</div>
-                </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Kepala Sekolah</div>
-                  <div className="text-xs text-slate-600 mt-1">{SCHOOL_INFO.signatories.kepalaSekolah.name}</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Interactive Portal Preview */}
-            <div className="lg:col-span-5 flex">
-              <div className="w-full bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-200">
-                    <div>
-                      <div className="text-xs text-slate-500">Struktur Virtual Account &amp; Layanan</div>
-                      <div className="text-base font-semibold text-slate-900 mt-0.5">
-                        Pembayaran Siswa &amp; Penggajian GTK
-                      </div>
-                    </div>
-                    <Building2 className="w-5 h-5 text-emerald-700 shrink-0" />
-                  </div>
-
-                  <div className="mt-5 space-y-3">
-                    {Object.entries(VA_PREFIXES).map(([paymentType, info]) => (
-                      <div
-                        key={paymentType}
-                        className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="text-sm font-semibold text-slate-900">{paymentType}</div>
-                          <div className="text-xs text-slate-500 mt-0.5">{info.bank}</div>
-                        </div>
-                        <div className="text-right">
-                          <div className="font-mono text-sm font-semibold text-emerald-800 tabular-nums">
-                            {info.code} + NIS
-                          </div>
-                          <div className="text-[11px] text-slate-500">Unik per siswa</div>
-                        </div>
-                      </div>
-                    ))}
-
-                    <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold text-slate-900">
-                          Portal Slip Gaji GTK &amp; Kepala Sekolah
-                        </div>
-                        <div className="text-xs text-slate-600 mt-0.5">
-                          Tenaga Pendidik · Kependidikan · Kepala Sekolah
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-mono text-xs font-semibold text-emerald-800">
-                          SLIP PDF
-                        </div>
-                        <div className="text-[11px] text-slate-600">Verifikasi Admin</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-6 pt-5 border-t border-slate-200 flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-                  <div className="text-xs text-slate-600 leading-relaxed">
-                    Setiap pembayaran siswa dan pencairan gaji GTK menerbitkan{' '}
-                    <span className="font-semibold text-slate-900">
-                      dokumen PDF resmi berstempel sekolah
-                    </span>{' '}
-                    yang diketahui Kasir, Bendahara, dan Kepala Sekolah.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4-Column Feature Strip */}
-        <section id="jenis-pembayaran" className="border-t border-slate-200 bg-white py-12">
-          <div className="max-w-7xl mx-auto px-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="p-5 border border-slate-200 rounded-xl bg-slate-50/50">
-                <CreditCard className="w-5 h-5 text-emerald-700 mb-3" />
-                <h2 className="text-sm font-semibold text-slate-900">Virtual Account Spesifik</h2>
-                <p className="text-xs text-slate-600 leading-relaxed mt-1.5">
-                  Setiap siswa memperoleh 3 nomor VA berbeda untuk SPP Bulanan, Uang Kegiatan
-                  Tahunan, dan Uang Ekskul Per Semester.
-                </p>
-              </div>
-
-              <div id="penggajian" className="p-5 border border-slate-200 rounded-xl bg-slate-50/50">
-                <Briefcase className="w-5 h-5 text-emerald-700 mb-3" />
-                <h2 className="text-sm font-semibold text-slate-900">Penggajian &amp; Slip Gaji GTK</h2>
-                <p className="text-xs text-slate-600 leading-relaxed mt-1.5">
-                  Tenaga Pendidik, Tenaga Kependidikan, dan Kepala Sekolah dapat memantau rincian
-                  gaji dan mengunduh slip gaji PDF setelah diverifikasi Admin.
-                </p>
-              </div>
-
-              <div id="kwitansi" className="p-5 border border-slate-200 rounded-xl bg-slate-50/50">
-                <FileCheck2 className="w-5 h-5 text-emerald-700 mb-3" />
-                <h2 className="text-sm font-semibold text-slate-900">Kwitansi &amp; Slip Berstempel</h2>
-                <p className="text-xs text-slate-600 leading-relaxed mt-1.5">
-                  Unduh bukti sah berstempel sekolah yang diketahui Kasir, Bendahara, dan Kepala
-                  Sekolah secara real-time.
-                </p>
-              </div>
-
-              <div id="notifikasi" className="p-5 border border-slate-200 rounded-xl bg-slate-50/50">
-                <MessageSquare className="w-5 h-5 text-emerald-700 mb-3" />
-                <h2 className="text-sm font-semibold text-slate-900">Pengingat WhatsApp &amp; Email</h2>
-                <p className="text-xs text-slate-600 leading-relaxed mt-1.5">
-                  Kirim pengingat tagihan siswa dan pemberitahuan slip gaji langsung melalui
-                  WhatsApp dan email terintegrasi.
-                </p>
-              </div>
-            </div>
           </div>
         </section>
       </main>
-
-      <footer className="border-t border-slate-200 bg-white py-6">
-        <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-700" />
-            <span>
-              {SCHOOL_INFO.portalName} · {SCHOOL_INFO.schoolName} · {SCHOOL_INFO.address}
-            </span>
-          </div>
-          <div>Admin Tata Usaha: {SCHOOL_INFO.adminEmail}</div>
-        </div>
-      </footer>
     </div>
   );
 }
