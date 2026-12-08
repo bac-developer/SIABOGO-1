@@ -47,10 +47,26 @@ const ROLE_OPTIONS: Array<{
 ];
 
 export function LandingPortal() {
-  const { signInWithGoogle, loadingAuth, authError, intendedRole, setIntendedRole } = useAuth();
+  const {
+    signInWithGoogle,
+    loadingAuth,
+    authError,
+    isInAppBrowser,
+    intendedRole,
+    setIntendedRole,
+  } = useAuth();
   const [logoError, setLogoError] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const activeRoleOption = ROLE_OPTIONS.find((r) => r.id === intendedRole) || ROLE_OPTIONS[0];
+
+  const handleCopyPortalUrl = () => {
+    if (typeof window !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex items-center justify-center p-4 sm:p-8 lg:p-12 relative overflow-hidden">
@@ -90,7 +106,7 @@ export function LandingPortal() {
             SD BOPKRI GONDOLAYU YOGYAKARTA
           </p>
           <p className="mt-3 text-xs text-slate-200/85 max-w-xs leading-relaxed">
-            Sistem Informasi dan Administrasi Sekolah
+            Sistem Informasi, Administrasi dan Keuangan Sekolah
           </p>
         </section>
 
@@ -159,12 +175,39 @@ export function LandingPortal() {
             </div>
           </div>
 
+          {isInAppBrowser && (
+            <div
+              role="status"
+              className="mt-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-2"
+            >
+              <p className="leading-relaxed">
+                Anda membuka portal dari browser bawaan aplikasi. Google Login sering diblokir di
+                browser ini — buka tautan di <strong>Google Chrome</strong> atau{' '}
+                <strong>Safari</strong> agar login berjalan lancar.
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyPortalUrl}
+                className="px-3 py-1.5 text-xs font-semibold bg-white border border-amber-300 text-amber-900 rounded-lg hover:bg-amber-100/60 transition-colors"
+              >
+                {copiedLink ? 'Tautan Tersalin!' : 'Salin Tautan Portal'}
+              </button>
+            </div>
+          )}
+
           {authError && (
             <div
               role="alert"
-              className="mt-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700"
+              className="mt-5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 space-y-2"
             >
-              {authError}
+              <p className="leading-relaxed">{authError}</p>
+              <button
+                type="button"
+                onClick={handleCopyPortalUrl}
+                className="px-3 py-1.5 text-xs font-semibold bg-white border border-red-200 text-red-800 rounded-lg hover:bg-red-100/50 transition-colors"
+              >
+                {copiedLink ? 'Tautan Tersalin!' : 'Salin Tautan untuk Dibuka di Chrome/Safari'}
+              </button>
             </div>
           )}
 

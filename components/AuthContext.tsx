@@ -3,8 +3,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import {
   User,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -44,6 +46,8 @@ interface AuthContextValue {
   authReady: boolean;
   loadingAuth: boolean;
   authError: string | null;
+  profileLoadError: string | null;
+  isInAppBrowser: boolean;
   intendedRole: LoginRoleIntent;
   setIntendedRole: (role: LoginRoleIntent) => void;
   isAdmin: boolean;
@@ -54,6 +58,7 @@ interface AuthContextValue {
   isRejectedVerification: boolean;
   needsRoleRegistration: boolean;
   signInWithGoogle: (roleHint?: LoginRoleIntent) => Promise<void>;
+  retryLoadProfile: () => Promise<void>;
   signOutUser: () => Promise<void>;
   registerParentAccount: (params: {
     student: StudentDirectoryItem;
@@ -78,6 +83,53 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const INTENT_STORAGE_KEY = 'siabogo_intended_role';
 
+function detectInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|BytedanceWebview|TikTok|;\s*wv\)/i.test(ua);
+}
+
+function getAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const match = msg.match(/auth\/[a-z0-9-]+/i);
+  return match ? match[0].toLowerCase() : '';
+}
+
+function mapFirebaseAuthError(err: unknown): string {
+  const code = getAuthErrorCode(err);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up login Google diblokir oleh browser perangkat ini. Izinkan pop-up di pengaturan browser atau buka situs ini melalui Google Chrome / Safari.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Permintaan login sebelumnya dibatalkan. Silakan klik tombol Masuk dengan Google satu kali lagi.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain (${host || 'perangkat ini'}) belum terdaftar di Firebase Authorized Domains. Hubungi Admin agar domain ini ditambahkan pada Firebase Authentication.`;
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
+    return 'Browser atau mode penyamaran pada perangkat ini memblokir penyimpanan sesi login. Buka tautan ini di Google Chrome atau Safari dengan cookie aktif.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Koneksi ke server autentikasi Google gagal. Periksa koneksi internet perangkat Anda lalu coba lagi.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'Akun Google ini dinonaktifkan pada sistem.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'Email ini sudah terdaftar dengan metode masuk yang berbeda.';
+  }
+  const rawMsg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
+  if (/disallowed_useragent/i.test(rawMsg)) {
+    return 'Google memblokir login dari browser bawaan aplikasi (WhatsApp/IG/FB). Salin tautan portal dan buka langsung di Google Chrome atau Safari.';
+  }
+  return rawMsg;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -86,11 +138,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
+  const [isInAppBrowser] = useState<boolean>(() => detectInAppBrowser());
   const [intendedRole, setIntendedRoleState] = useState<LoginRoleIntent>(() => {
     if (typeof window !== 'undefined') {
-      const saved = window.sessionStorage.getItem(INTENT_STORAGE_KEY);
-      if (saved === 'parent' || saved === 'staff' || saved === 'principal' || saved === 'admin') {
-        return saved;
+      try {
+        const saved =
+          window.localStorage.getItem(INTENT_STORAGE_KEY) ||
+          window.sessionStorage.getItem(INTENT_STORAGE_KEY);
+        if (saved === 'parent' || saved === 'staff' || saved === 'principal' || saved === 'admin') {
+          return saved;
+        }
+      } catch {
+        // Ignore storage errors in restricted contexts
       }
     }
     return 'parent';
@@ -99,112 +159,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setIntendedRole = useCallback((role: LoginRoleIntent) => {
     setIntendedRoleState(role);
     if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(INTENT_STORAGE_KEY, role);
+      try {
+        window.localStorage.setItem(INTENT_STORAGE_KEY, role);
+      } catch {
+        // Ignore storage errors
+      }
+      try {
+        window.sessionStorage.setItem(INTENT_STORAGE_KEY, role);
+      } catch {
+        // Ignore storage errors
+      }
     }
   }, []);
 
-  useEffect(() => {
-    testConnection();
+  const loadUserProfile = useCallback(async (user: User) => {
+    setProfileLoadError(null);
+    setAuthError(null);
+    try {
+      const normalizedEmail = (user.email || '').toLowerCase();
+      const isBootstrapped =
+        SCHOOL_INFO.superAdminEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
+        user.emailVerified;
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      setAuthError(null);
-      if (!user) {
-        setFirebaseUser(null);
-        setUserProfile(null);
-        setLinkedStudent(null);
-        setLinkedEmployee(null);
-        setAuthReady(true);
-        return;
-      }
-
-      setFirebaseUser(user);
+      const userRef = doc(db, 'users', user.uid);
+      let userSnap;
       try {
-        const normalizedEmail = (user.email || '').toLowerCase();
-        const isBootstrapped =
-          SCHOOL_INFO.superAdminEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
-          user.emailVerified;
-
-        const userRef = doc(db, 'users', user.uid);
-        let userSnap;
+        userSnap = await getDoc(userRef);
+      } catch (firstErr) {
+        // Retry once after brief delay for flaky mobile connections after OAuth redirect/popup
+        await new Promise((r) => setTimeout(r, 600));
         try {
           userSnap = await getDoc(userRef);
         } catch (err) {
-          handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+          const errMsg = err instanceof Error ? err.message : String(firstErr);
+          setProfileLoadError(
+            `Gagal memuat data akun dari server (${errMsg}). Periksa koneksi internet Anda lalu coba lagi.`
+          );
+          return;
         }
+      }
 
-        if (userSnap && userSnap.exists()) {
-          const raw = userSnap.data() as Partial<UserProfile>;
-          const normalized: UserProfile = {
-            uid: raw.uid || user.uid,
-            email: raw.email || user.email || '',
-            name: raw.name || user.displayName || '',
-            role: isBootstrapped ? 'admin' : raw.role || 'parent',
-            verificationStatus: isBootstrapped ? 'approved' : raw.verificationStatus || 'approved',
-            studentId: isBootstrapped ? '' : raw.studentId || '',
-            studentName: isBootstrapped ? '' : raw.studentName || '',
-            employeeId: isBootstrapped ? '' : raw.employeeId || '',
-            requestedPosition:
-              raw.requestedPosition ||
-              (isBootstrapped
-                ? normalizedEmail === 'bogotaacademiccenter@gmail.com'
-                  ? 'Superadmin 2'
-                  : 'Admin Tata Usaha'
-                : ''),
-            nip: raw.nip || '',
-            waNumber: raw.waNumber || '',
-          };
-          if (isBootstrapped) {
-            const adminDocRef = doc(db, 'admins', user.uid);
-            const adminSnap = await getDoc(adminDocRef);
-            if (!adminSnap.exists()) {
-              await setDoc(adminDocRef, {
-                uid: user.uid,
-                email: clampString(user.email || SCHOOL_INFO.adminEmail, MAX_LENGTHS.email),
-                name: clampString(user.displayName || 'Superadmin SIABOGO', MAX_LENGTHS.name),
-                createdAt: serverTimestamp(),
-              });
-            }
-            if (
-              !raw.verificationStatus ||
-              raw.role !== 'admin' ||
-              raw.verificationStatus !== 'approved'
-            ) {
-              await updateDoc(userRef, {
-                role: 'admin',
-                verificationStatus: 'approved',
-                studentId: '',
-                studentName: '',
-                employeeId: '',
-                requestedPosition:
-                  normalizedEmail === 'bogotaacademiccenter@gmail.com'
-                    ? 'Superadmin 2'
-                    : 'Admin Tata Usaha',
-                nip: raw.nip || '',
-                updatedAt: serverTimestamp(),
-              });
-            }
-          }
-          setUserProfile(normalized);
-        } else if (isBootstrapped) {
-          const adminName = clampString(user.displayName || 'Admin SIABOGO', MAX_LENGTHS.name);
-          const adminEmail = clampString(user.email || SCHOOL_INFO.adminEmail, MAX_LENGTHS.email);
-
-          try {
-            const adminDocRef = doc(db, 'admins', user.uid);
-            const adminSnap = await getDoc(adminDocRef);
-            if (!adminSnap.exists()) {
-              await setDoc(adminDocRef, {
-                uid: user.uid,
-                email: adminEmail,
-                name: adminName,
-                createdAt: serverTimestamp(),
-              });
-            }
-
-            const newAdminProfile: UserProfile = {
+      if (userSnap && userSnap.exists()) {
+        const raw = userSnap.data() as Partial<UserProfile> & { createdAt?: unknown };
+        const normalized: UserProfile = {
+          uid: raw.uid || user.uid,
+          email: raw.email || user.email || '',
+          name: raw.name || user.displayName || '',
+          role: isBootstrapped ? 'admin' : raw.role || 'parent',
+          verificationStatus: isBootstrapped ? 'approved' : raw.verificationStatus || 'approved',
+          studentId: isBootstrapped ? '' : raw.studentId || '',
+          studentName: isBootstrapped ? '' : raw.studentName || '',
+          employeeId: isBootstrapped ? '' : raw.employeeId || '',
+          requestedPosition:
+            raw.requestedPosition ||
+            (isBootstrapped
+              ? normalizedEmail === 'bogotaacademiccenter@gmail.com'
+                ? 'Superadmin 2'
+                : 'Admin Tata Usaha'
+              : ''),
+          nip: raw.nip || '',
+          waNumber: raw.waNumber || '',
+        };
+        if (isBootstrapped) {
+          const adminDocRef = doc(db, 'admins', user.uid);
+          const adminSnap = await getDoc(adminDocRef);
+          if (!adminSnap.exists()) {
+            await setDoc(adminDocRef, {
               uid: user.uid,
-              email: adminEmail,
-              name: adminName,
+              email: clampString(user.email || SCHOOL_INFO.adminEmail, MAX_LENGTHS.email),
+              name: clampString(user.displayName || 'Superadmin SIABOGO', MAX_LENGTHS.name),
+              createdAt: serverTimestamp(),
+            });
+          }
+          if (
+            !raw.verificationStatus ||
+            raw.role !== 'admin' ||
+            raw.verificationStatus !== 'approved'
+          ) {
+            await setDoc(userRef, {
+              ...normalized,
               role: 'admin',
               verificationStatus: 'approved',
               studentId: '',
@@ -214,56 +247,126 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 normalizedEmail === 'bogotaacademiccenter@gmail.com'
                   ? 'Superadmin 2'
                   : 'Admin Tata Usaha',
-              nip: '',
-              waNumber: '',
-            };
-            await setDoc(userRef, {
-              ...newAdminProfile,
-              createdAt: serverTimestamp(),
+              nip: raw.nip || '',
+              createdAt: raw.createdAt || serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
-            setUserProfile(newAdminProfile);
-          } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
-          }
-        } else {
-          let isManualAdmin = false;
-          try {
-            const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-            isManualAdmin = adminSnap.exists();
-          } catch {
-            isManualAdmin = false;
-          }
-
-          if (isManualAdmin) {
-            const fallbackAdmin: UserProfile = {
-              uid: user.uid,
-              email: user.email || '',
-              name: user.displayName || 'Admin Sekolah',
-              role: 'admin',
-              verificationStatus: 'approved',
-              studentId: '',
-              studentName: '',
-              employeeId: '',
-              requestedPosition: 'Admin Sekolah',
-              nip: '',
-              waNumber: '',
-            };
-            setUserProfile(fallbackAdmin);
-          } else {
-            setUserProfile(null);
           }
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal memuat profil pengguna.';
-        setAuthError(msg);
-      } finally {
-        setAuthReady(true);
+        setUserProfile(normalized);
+      } else if (isBootstrapped) {
+        const adminName = clampString(user.displayName || 'Admin SIABOGO', MAX_LENGTHS.name);
+        const adminEmail = clampString(user.email || SCHOOL_INFO.adminEmail, MAX_LENGTHS.email);
+
+        try {
+          const adminDocRef = doc(db, 'admins', user.uid);
+          const adminSnap = await getDoc(adminDocRef);
+          if (!adminSnap.exists()) {
+            await setDoc(adminDocRef, {
+              uid: user.uid,
+              email: adminEmail,
+              name: adminName,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          const newAdminProfile: UserProfile = {
+            uid: user.uid,
+            email: adminEmail,
+            name: adminName,
+            role: 'admin',
+            verificationStatus: 'approved',
+            studentId: '',
+            studentName: '',
+            employeeId: '',
+            requestedPosition:
+              normalizedEmail === 'bogotaacademiccenter@gmail.com'
+                ? 'Superadmin 2'
+                : 'Admin Tata Usaha',
+            nip: '',
+            waNumber: '',
+          };
+          await setDoc(userRef, {
+            ...newAdminProfile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setUserProfile(newAdminProfile);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        }
+      } else {
+        let isManualAdmin = false;
+        try {
+          const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+          isManualAdmin = adminSnap.exists();
+        } catch {
+          isManualAdmin = false;
+        }
+
+        if (isManualAdmin) {
+          const fallbackAdmin: UserProfile = {
+            uid: user.uid,
+            email: user.email || '',
+            name: user.displayName || 'Admin Sekolah',
+            role: 'admin',
+            verificationStatus: 'approved',
+            studentId: '',
+            studentName: '',
+            employeeId: '',
+            requestedPosition: 'Admin Sekolah',
+            nip: '',
+            waNumber: '',
+          };
+          setUserProfile(fallbackAdmin);
+        } else {
+          setUserProfile(null);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memuat profil pengguna.';
+      setProfileLoadError(msg);
+    }
+  }, []);
+
+  useEffect(() => {
+    testConnection();
+
+    getRedirectResult(auth).catch((err) => {
+      const code = getAuthErrorCode(err);
+      if (code && code !== 'auth/popup-closed-by-user') {
+        setAuthError(mapFirebaseAuthError(err));
       }
     });
 
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setFirebaseUser(null);
+        setUserProfile(null);
+        setLinkedStudent(null);
+        setLinkedEmployee(null);
+        setProfileLoadError(null);
+        setAuthReady(true);
+        return;
+      }
+
+      setFirebaseUser(user);
+      await loadUserProfile(user);
+      setAuthReady(true);
+    });
+
     return unsubscribeAuth;
-  }, []);
+  }, [loadUserProfile]);
+
+  const retryLoadProfile = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setLoadingAuth(true);
+    try {
+      await loadUserProfile(auth.currentUser);
+    } finally {
+      setLoadingAuth(false);
+    }
+  }, [loadUserProfile]);
 
   // Live listener on own /users/{uid} so pending staff/principal approvals unlock in real time
   const currentUid = firebaseUser?.uid || '';
@@ -347,18 +450,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       (error) => {
         const msg = error instanceof Error ? error.message : String(error);
+        const code = (error as { code?: string })?.code || '';
         console.error(
           'Firestore Error (students listener):',
           JSON.stringify({
             error: msg,
+            code,
             operationType: OperationType.GET,
             path: `students/${linkedStudentId}`,
             userId: firebaseUser.uid,
           })
         );
-        void clearOrphanedStudentLink(
-          'Tautan data siswa telah direset atau diubah oleh Admin. Silakan pilih kembali nama siswa pada menu pendaftaran.'
-        );
+        if (code === 'permission-denied' || msg.includes('PERMISSION_DENIED')) {
+          void clearOrphanedStudentLink(
+            'Tautan data siswa telah direset atau diubah oleh Admin. Silakan pilih kembali nama siswa pada menu pendaftaran.'
+          );
+        } else {
+          setAuthError('Koneksi ke data siswa sedang terganggu. Memuat ulang otomatis...');
+        }
       }
     );
 
@@ -414,13 +523,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setLoadingAuth(true);
       setAuthError(null);
+
       try {
         await signInWithPopup(auth, googleProvider);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
-        if (!msg.includes('popup-closed-by-user')) {
-          setAuthError(msg);
+        const code = getAuthErrorCode(err);
+        if (code === 'auth/popup-closed-by-user') {
+          return;
         }
+
+        const isTopLevelWindow =
+          typeof window !== 'undefined' && window.self === window.top;
+
+        if (
+          isTopLevelWindow &&
+          (code === 'auth/popup-blocked' ||
+            code === 'auth/operation-not-supported-in-this-environment')
+        ) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch (redirectErr) {
+            setAuthError(mapFirebaseAuthError(redirectErr));
+            return;
+          }
+        }
+
+        setAuthError(mapFirebaseAuthError(err));
       } finally {
         setLoadingAuth(false);
       }
@@ -678,6 +807,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authReady,
         loadingAuth,
         authError,
+        profileLoadError,
+        isInAppBrowser,
         intendedRole,
         setIntendedRole,
         isAdmin,
@@ -688,6 +819,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isRejectedVerification,
         needsRoleRegistration,
         signInWithGoogle,
+        retryLoadProfile,
         signOutUser,
         registerParentAccount,
         registerStaffAccount,

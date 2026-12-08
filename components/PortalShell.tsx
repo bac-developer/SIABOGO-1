@@ -14,11 +14,15 @@ export function PortalShell() {
   const {
     firebaseUser,
     authReady,
+    loadingAuth,
+    profileLoadError,
     isAdmin,
     isApprovedStaffOrPrincipal,
     isPendingVerification,
     isRejectedVerification,
     needsRoleRegistration,
+    retryLoadProfile,
+    signOutUser,
   } = useAuth();
 
   if (!authReady) {
@@ -36,7 +40,36 @@ export function PortalShell() {
   let content: React.ReactNode = <LandingPortal />;
 
   if (firebaseUser) {
-    if (isAdmin) {
+    if (profileLoadError) {
+      viewKey = 'profile-error';
+      content = (
+        <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-4">
+            <div className="text-base font-bold text-slate-900">
+              Gagal Memuat Profil Akun
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">{profileLoadError}</p>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={retryLoadProfile}
+                disabled={loadingAuth}
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                {loadingAuth ? 'Memuat...' : 'Coba Lagi'}
+              </button>
+              <button
+                type="button"
+                onClick={signOutUser}
+                className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    } else if (isAdmin) {
       viewKey = 'admin';
       content = <AdminDashboard />;
     } else if (isPendingVerification || isRejectedVerification) {

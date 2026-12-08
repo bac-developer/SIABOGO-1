@@ -344,7 +344,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(uid) && isVerifiedEmail() && isValidUser(incoming()) &&
         incoming().uid == uid &&
-        incoming().email == request.auth.token.email &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
@@ -462,7 +462,7 @@ service cloud.firestore {
             existing().parentUid == '' &&
             (existing().parentEmail == '' || existing().parentEmail.lower() == request.auth.token.email.lower()) &&
             incoming().parentUid == request.auth.uid &&
-            incoming().parentEmail == request.auth.token.email &&
+            incoming().parentEmail.lower() == request.auth.token.email.lower() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['parentUid', 'parentName', 'parentWa', 'parentEmail', 'updatedAt']) &&
             getAfter(/databases/$(database)/documents/studentDirectory/$(studentId)).data.isLinked == true &&
             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.studentId == studentId

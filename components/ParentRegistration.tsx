@@ -243,6 +243,18 @@ export function ParentRegistration() {
             <span className="font-mono font-medium text-slate-900">{firebaseUser?.email}</span>
           </div>
 
+          {intendedRole === 'admin' && (
+            <div className="mt-4 p-3.5 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold">Akses Admin Tata Usaha Terbatas:</span> Akun Google{' '}
+                <span className="font-mono">{firebaseUser?.email}</span> belum terdaftar sebagai
+                Admin TU. Anda dapat keluar dan masuk dengan akun Admin resmi ({SCHOOL_INFO.adminEmail}),
+                atau mendaftar sebagai Orang Tua / Guru di bawah ini.
+              </div>
+            </div>
+          )}
+
           {/* Role Switcher Tabs */}
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <button
