@@ -10,8 +10,12 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
+  query,
   setDoc,
   updateDoc,
   onSnapshot,
@@ -52,6 +56,7 @@ interface AuthContextValue {
   setIntendedRole: (role: LoginRoleIntent) => void;
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  isTreasurer: boolean;
   canUploadPayrollExcel: boolean;
   isApprovedStaffOrPrincipal: boolean;
   isPendingVerification: boolean;
@@ -180,6 +185,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const isBootstrapped =
         SCHOOL_INFO.superAdminEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
         user.emailVerified;
+      const isBootstrappedTreasurerUser =
+        !isBootstrapped &&
+        SCHOOL_INFO.treasurerEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
+        user.emailVerified;
+
+      const resolveTreasurerEmployeeInfo = async (
+        currentEmpId: string,
+        currentNip: string
+      ): Promise<{ employeeId: string; nip: string; position: string }> => {
+        if (currentEmpId) {
+          return {
+            employeeId: currentEmpId,
+            nip: currentNip,
+            position: 'Bendahara & Guru',
+          };
+        }
+        try {
+          const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
+          const empDocs = empSnap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as {
+              email?: string;
+              name?: string;
+              nip?: string;
+              position?: string;
+            }),
+          }));
+          const matched =
+            empDocs.find((e) => (e.email || '').toLowerCase() === normalizedEmail) ||
+            empDocs.find((e) => e.id === 'emp_19820415') ||
+            empDocs.find((e) => (e.name || '').toLowerCase().includes('eni utaminingsih'));
+          if (matched) {
+            return {
+              employeeId: matched.id,
+              nip: currentNip || matched.nip || '',
+              position: matched.position || 'Bendahara & Guru',
+            };
+          }
+        } catch {
+          // Ignore lookup error if employee collection empty or unreachable
+        }
+        return {
+          employeeId: '',
+          nip: currentNip || '19820415200802',
+          position: 'Bendahara & Guru',
+        };
+      };
 
       const userRef = doc(db, 'users', user.uid);
       let userSnap;
@@ -201,23 +253,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (userSnap && userSnap.exists()) {
         const raw = userSnap.data() as Partial<UserProfile> & { createdAt?: unknown };
+        const treasurerEmp = isBootstrappedTreasurerUser
+          ? await resolveTreasurerEmployeeInfo(raw.employeeId || '', raw.nip || '')
+          : null;
+
         const normalized: UserProfile = {
           uid: raw.uid || user.uid,
           email: raw.email || user.email || '',
-          name: raw.name || user.displayName || '',
-          role: isBootstrapped ? 'admin' : raw.role || 'parent',
-          verificationStatus: isBootstrapped ? 'approved' : raw.verificationStatus || 'approved',
-          studentId: isBootstrapped ? '' : raw.studentId || '',
-          studentName: isBootstrapped ? '' : raw.studentName || '',
-          employeeId: isBootstrapped ? '' : raw.employeeId || '',
+          name:
+            raw.name ||
+            user.displayName ||
+            (isBootstrappedTreasurerUser ? SCHOOL_INFO.signatories.bendahara.name : ''),
+          role: isBootstrapped
+            ? 'admin'
+            : isBootstrappedTreasurerUser
+            ? 'treasurer'
+            : raw.role || 'parent',
+          verificationStatus:
+            isBootstrapped || isBootstrappedTreasurerUser
+              ? 'approved'
+              : raw.verificationStatus || 'approved',
+          studentId:
+            isBootstrapped || isBootstrappedTreasurerUser ? '' : raw.studentId || '',
+          studentName:
+            isBootstrapped || isBootstrappedTreasurerUser ? '' : raw.studentName || '',
+          employeeId: isBootstrapped
+            ? ''
+            : isBootstrappedTreasurerUser
+            ? treasurerEmp?.employeeId || raw.employeeId || ''
+            : raw.employeeId || '',
           requestedPosition:
             raw.requestedPosition ||
             (isBootstrapped
               ? normalizedEmail === 'bogotaacademiccenter@gmail.com'
                 ? 'Superadmin 2'
                 : 'Admin Tata Usaha'
+              : isBootstrappedTreasurerUser
+              ? treasurerEmp?.position || 'Bendahara & Guru'
               : ''),
-          nip: raw.nip || '',
+          nip:
+            raw.nip ||
+            (isBootstrappedTreasurerUser ? treasurerEmp?.nip || '19820415200802' : ''),
           waNumber: raw.waNumber || '',
         };
         if (isBootstrapped) {
@@ -249,6 +325,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   : 'Admin Tata Usaha',
               nip: raw.nip || '',
               createdAt: raw.createdAt || serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else if (isBootstrappedTreasurerUser) {
+          if (
+            raw.role !== 'treasurer' ||
+            raw.verificationStatus !== 'approved' ||
+            raw.studentId !== '' ||
+            raw.studentName !== '' ||
+            (!raw.employeeId && Boolean(normalized.employeeId))
+          ) {
+            await updateDoc(userRef, {
+              role: 'treasurer',
+              verificationStatus: 'approved',
+              studentId: '',
+              studentName: '',
+              employeeId: normalized.employeeId,
+              requestedPosition: clampString(
+                normalized.requestedPosition || 'Bendahara & Guru',
+                MAX_LENGTHS.position
+              ),
+              nip: clampString(normalized.nip, MAX_LENGTHS.nip),
+              name: clampString(
+                normalized.name || SCHOOL_INFO.signatories.bendahara.name,
+                MAX_LENGTHS.name
+              ),
               updatedAt: serverTimestamp(),
             });
           }
@@ -292,6 +394,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
           setUserProfile(newAdminProfile);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        }
+      } else if (isBootstrappedTreasurerUser) {
+        const treasurerEmp = await resolveTreasurerEmployeeInfo('', '');
+        const treasurerName = clampString(
+          user.displayName || SCHOOL_INFO.signatories.bendahara.name,
+          MAX_LENGTHS.name
+        );
+        const treasurerEmail = clampString(user.email || '', MAX_LENGTHS.email).toLowerCase();
+        const newTreasurerProfile: UserProfile = {
+          uid: user.uid,
+          email: treasurerEmail,
+          name: treasurerName,
+          role: 'treasurer',
+          verificationStatus: 'approved',
+          studentId: '',
+          studentName: '',
+          employeeId: treasurerEmp.employeeId,
+          requestedPosition: clampString(treasurerEmp.position, MAX_LENGTHS.position),
+          nip: clampString(treasurerEmp.nip, MAX_LENGTHS.nip),
+          waNumber: '',
+        };
+        try {
+          await setDoc(userRef, {
+            ...newTreasurerProfile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setUserProfile(newTreasurerProfile);
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
         }
@@ -480,9 +612,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authReady, firebaseUser, linkedStudentId]);
 
-  // Real-time listener for linked employee when approved staff/principal
+  // Real-time listener for linked employee when approved staff, principal, or treasurer
   const linkedEmployeeId =
-    (userProfile?.role === 'staff' || userProfile?.role === 'principal') &&
+    (userProfile?.role === 'staff' ||
+      userProfile?.role === 'principal' ||
+      userProfile?.role === 'treasurer') &&
     userProfile.verificationStatus === 'approved' &&
     userProfile.employeeId
       ? userProfile.employeeId
@@ -766,6 +900,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     (userProfile?.role === 'admin' || isSuperAdmin);
 
+  const isTreasurer =
+    authReady &&
+    Boolean(firebaseUser) &&
+    !isAdmin &&
+    ((Boolean(firebaseUser?.emailVerified) &&
+      SCHOOL_INFO.treasurerEmails.some(
+        (e) => e.toLowerCase() === (firebaseUser?.email || '').toLowerCase()
+      )) ||
+      (userProfile?.role === 'treasurer' && userProfile?.verificationStatus === 'approved'));
+
   const canUploadPayrollExcel =
     Boolean(firebaseUser) &&
     isAdmin &&
@@ -778,6 +922,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authReady &&
     Boolean(firebaseUser) &&
     !isAdmin &&
+    !isTreasurer &&
     isStaffOrPrincipal &&
     userProfile?.verificationStatus === 'pending';
 
@@ -785,6 +930,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authReady &&
     Boolean(firebaseUser) &&
     !isAdmin &&
+    !isTreasurer &&
     isStaffOrPrincipal &&
     userProfile?.verificationStatus === 'rejected';
 
@@ -792,6 +938,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authReady &&
     Boolean(firebaseUser) &&
     !isAdmin &&
+    !isTreasurer &&
     isStaffOrPrincipal &&
     userProfile?.verificationStatus === 'approved';
 
@@ -799,6 +946,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authReady &&
     Boolean(firebaseUser) &&
     !isAdmin &&
+    !isTreasurer &&
     (!userProfile || (userProfile.role === 'parent' && !userProfile.studentId));
 
   return (
@@ -817,6 +965,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIntendedRole,
         isAdmin,
         isSuperAdmin,
+        isTreasurer,
         canUploadPayrollExcel,
         isApprovedStaffOrPrincipal,
         isPendingVerification,

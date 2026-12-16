@@ -59,6 +59,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function isBootstrappedTreasurer() {
+      return isVerifiedEmail() && request.auth.token.email.lower() in [
+        'eniutaminingsih83@guru.sd.belajar.id'
+      ];
+    }
+
     function isApprovedStaffOrPrincipal() {
       return isVerifiedEmail() && userExists() &&
         userData().role in ['staff', 'principal'] &&
@@ -69,6 +75,14 @@ service cloud.firestore {
       return isVerifiedEmail() && userExists() &&
         userData().role == 'principal' &&
         userData().verificationStatus == 'approved';
+    }
+
+    function isTreasurer() {
+      return isBootstrappedTreasurer() || (
+        isVerifiedEmail() && userExists() &&
+        userData().role == 'treasurer' &&
+        userData().verificationStatus == 'approved'
+      );
     }
 
     // Entity Validation Blueprints
@@ -95,7 +109,7 @@ service cloud.firestore {
         isValidId(data.uid) &&
         data.email is string && data.email.size() > 0 && data.email.size() <= 200 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
-        data.role in ['admin', 'parent', 'staff', 'principal'] &&
+        data.role in ['admin', 'parent', 'staff', 'principal', 'treasurer'] &&
         data.verificationStatus in ['pending', 'approved', 'rejected'] &&
         data.studentId is string && data.studentId.size() <= 128 &&
         (data.studentId == '' || isValidId(data.studentId)) &&
@@ -245,7 +259,7 @@ service cloud.firestore {
         data.netSalary is number && data.netSalary >= 0 &&
         data.bankName is string && data.bankName.size() <= 60 &&
         data.bankAccount is string && data.bankAccount.size() <= 40 &&
-        data.status in ['Draft', 'Dibayarkan'] &&
+        data.status in ['Draft', 'Disetujui Bendahara', 'Dibayarkan'] &&
         data.paidAt is string && data.paidAt.size() <= 40 &&
         data.notes is string && data.notes.size() <= 300 &&
         data.createdAt is timestamp &&
@@ -370,6 +384,13 @@ service cloud.firestore {
             incoming().verificationStatus == 'pending' &&
             incoming().studentId == '' &&
             incoming().studentName == ''
+          ) ||
+          (
+            incoming().role == 'treasurer' &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().studentId == '' &&
+            incoming().studentName == '' &&
+            isBootstrappedTreasurer()
           )
         );
       allow update: if isValidId(uid) && isVerifiedEmail() && isValidUser(incoming()) &&
@@ -378,6 +399,15 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
+          (
+            isOwner(uid) &&
+            isBootstrappedTreasurer() &&
+            incoming().role == 'treasurer' &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().studentId == '' &&
+            incoming().studentName == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'verificationStatus', 'studentId', 'studentName', 'employeeId', 'requestedPosition', 'nip', 'waNumber', 'name', 'updatedAt'])
+          ) ||
           (
             isOwner(uid) &&
             incoming().role == existing().role &&
@@ -449,10 +479,11 @@ service cloud.firestore {
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (
         isAdmin() ||
+        isTreasurer() ||
         (isSignedIn() && resource != null && existing().parentUid == request.auth.uid) ||
         (isSignedIn() && resource == null && userExists() && userData().studentId == studentId)
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
+      allow list: if isAdmin() || isTreasurer() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
       allow create: if isValidId(studentId) && isAdmin() && isValidStudent(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -498,10 +529,11 @@ service cloud.firestore {
     match /employees/{employeeId} {
       allow get: if isValidId(employeeId) && (
         isAdmin() ||
+        isTreasurer() ||
         (isApprovedStaffOrPrincipal() && resource != null && existing().userUid == request.auth.uid) ||
         (isApprovedStaffOrPrincipal() && resource == null && userData().employeeId == employeeId)
       );
-      allow list: if isAdmin() || (
+      allow list: if isAdmin() || isTreasurer() || (
         isApprovedStaffOrPrincipal() && resource.data.userUid == request.auth.uid
       );
       allow create: if isValidId(employeeId) && isAdmin() && isValidEmployee(incoming()) &&
@@ -513,23 +545,33 @@ service cloud.firestore {
       allow delete: if isValidId(employeeId) && isAdmin();
     }
 
-    // Collection: /payrolls/{payrollId} (Salary Slips Isolated to Verified Owner or Admin)
+    // Collection: /payrolls/{payrollId} (Salary Slips Isolated to Verified Owner, Treasurer Approval, or Admin)
     match /payrolls/{payrollId} {
       allow get: if isValidId(payrollId) && (
         isAdmin() ||
+        isTreasurer() ||
         (isApprovedStaffOrPrincipal() && resource != null && existing().employeeId == userData().employeeId)
       );
-      allow list: if isAdmin() || (
+      allow list: if isAdmin() || isTreasurer() || (
         isApprovedStaffOrPrincipal() && resource.data.employeeId == userData().employeeId
       );
       allow create: if isValidId(payrollId) && isAdmin() && isValidPayroll(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/employees/$(incoming().employeeId));
-      allow update: if isValidId(payrollId) && isAdmin() && isValidPayroll(incoming()) &&
+      allow update: if isValidId(payrollId) && isVerifiedEmail() && isValidPayroll(incoming()) &&
         incoming().employeeId == existing().employeeId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isTreasurer() &&
+            existing().status != 'Dibayarkan' &&
+            incoming().status in ['Draft', 'Disetujui Bendahara'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(payrollId) && isAdmin();
     }
 
@@ -537,6 +579,7 @@ service cloud.firestore {
     match /payments/{paymentId} {
       allow get: if isValidId(paymentId) && (
         isAdmin() ||
+        isTreasurer() ||
         (
           isSignedIn() &&
           userExists() &&
@@ -544,7 +587,7 @@ service cloud.firestore {
           existing().studentId == userData().studentId
         )
       );
-      allow list: if isAdmin() || (
+      allow list: if isAdmin() || isTreasurer() || (
         isSignedIn() &&
         userExists() &&
         resource.data.studentId == userData().studentId
@@ -572,8 +615,8 @@ service cloud.firestore {
 
     // Collection: /schoolSettings/{settingId}
     match /schoolSettings/{settingId} {
-      allow get: if isValidId(settingId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(settingId) && (isAdmin() || isTreasurer());
+      allow list: if isAdmin() || isTreasurer();
       allow create: if isValidId(settingId) && isAdmin() && isValidSchoolSetting(incoming()) &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isAdmin() && isValidSchoolSetting(incoming()) &&
@@ -583,8 +626,8 @@ service cloud.firestore {
 
     // Collection: /monthlyReports/{reportId}
     match /monthlyReports/{reportId} {
-      allow get: if isValidId(reportId) && (isAdmin() || isApprovedPrincipal());
-      allow list: if isAdmin() || isApprovedPrincipal();
+      allow get: if isValidId(reportId) && (isAdmin() || isApprovedPrincipal() || isTreasurer());
+      allow list: if isAdmin() || isApprovedPrincipal() || isTreasurer();
       allow create: if isValidId(reportId) && isAdmin() && isValidMonthlyReport(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if false;

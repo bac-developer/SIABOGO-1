@@ -1455,7 +1455,7 @@ export function PayrollFormModal({
   );
 
   const [status, setStatus] = useState<PayrollStatus>(
-    initialPayrollNorm?.status || 'Dibayarkan'
+    initialPayrollNorm?.status || 'Draft'
   );
   const [notes, setNotes] = useState(initialPayrollNorm?.notes || '');
   const [saving, setSaving] = useState(false);
@@ -1755,8 +1755,9 @@ export function PayrollFormModal({
                 onChange={(e) => setStatus(e.target.value as PayrollStatus)}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
               >
-                <option value="Dibayarkan">Dibayarkan (Langsung Terbit Slip Sah)</option>
-                <option value="Draft">Draft (Belum Dicairkan)</option>
+                <option value="Draft">Draft (Menunggu Persetujuan Bendahara)</option>
+                <option value="Disetujui Bendahara">Disetujui Bendahara (Siap Terbit)</option>
+                <option value="Dibayarkan">Dibayarkan (Sudah Transfer &amp; Terbit Sah)</option>
               </select>
             </div>
             <div>

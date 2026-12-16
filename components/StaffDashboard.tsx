@@ -19,6 +19,7 @@ import {
   FileText,
   LogOut,
   Menu,
+  ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react';
@@ -121,8 +122,11 @@ export function StaffDashboard() {
 
   const stats = useMemo(() => {
     const currentYear = String(new Date().getFullYear());
+    const issuedSlips = payrolls.filter(
+      (p) => p.status === 'Disetujui Bendahara' || p.status === 'Dibayarkan'
+    );
     const paidSlips = payrolls.filter((p) => p.status === 'Dibayarkan');
-    const latestSlip = paidSlips[0] || payrolls[0] || null;
+    const latestSlip = issuedSlips[0] || payrolls[0] || null;
     const totalPaidYear = paidSlips
       .filter((p) => (p.monthKey || '').startsWith(currentYear))
       .reduce((sum, p) => sum + p.netSalary, 0);
@@ -132,7 +136,7 @@ export function StaffDashboard() {
       latestPeriod: latestSlip ? latestSlip.period : 'Belum ada slip',
       totalPaidYear,
       paidCount: paidSlips.length,
-      totalSlips: payrolls.length,
+      totalSlips: issuedSlips.length,
     };
   }, [payrolls]);
 
@@ -455,32 +459,43 @@ export function StaffDashboard() {
                                       </div>
                                     )}
                                   </div>
+                                ) : p.status === 'Disetujui Bendahara' ? (
+                                  <span className="inline-flex items-center gap-1.5 font-medium text-sky-700 whitespace-nowrap">
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    Disetujui Bendahara
+                                  </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 whitespace-nowrap">
                                     <Clock className="w-3.5 h-3.5" />
-                                    Draft / Proses
+                                    Menunggu Persetujuan Bendahara
                                   </span>
                                 )}
                               </td>
                               <td className="py-3 px-4 text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedSlip(p)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    Lihat Slip
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDownloadSlip(p)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    Unduh PDF
-                                  </button>
-                                </div>
+                                {p.status === 'Draft' ? (
+                                  <span className="text-[11px] text-slate-400">
+                                    Menunggu persetujuan penerbitan
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedSlip(p)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Lihat Slip
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDownloadSlip(p)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      Unduh PDF
+                                    </button>
+                                  </div>
+                                )}
                               </td>
                             </tr>
                           );

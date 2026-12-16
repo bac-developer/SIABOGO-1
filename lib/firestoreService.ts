@@ -1402,6 +1402,53 @@ export async function markPayrollPaid(payroll: PayrollRecord): Promise<void> {
   }
 }
 
+export async function treasurerApprovePayroll(params: {
+  payroll: PayrollRecord;
+  nextStatus: 'Disetujui Bendahara' | 'Draft';
+  notes?: string;
+}): Promise<void> {
+  if (params.payroll.status === 'Dibayarkan') {
+    throw new Error('Slip gaji yang sudah dibayarkan tidak dapat diubah kembali oleh Bendahara.');
+  }
+  const updatePayload: Record<string, unknown> = {
+    status: params.nextStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (params.notes !== undefined) {
+    updatePayload.notes = clampString(params.notes, MAX_LENGTHS.notes);
+  }
+  try {
+    await updateDoc(doc(db, 'payrolls', params.payroll.id), updatePayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `payrolls/${params.payroll.id}`);
+  }
+}
+
+export async function treasurerApprovePayrollsBatch(payrolls: PayrollRecord[]): Promise<number> {
+  const targets = payrolls.filter((p) => p.status === 'Draft');
+  if (targets.length === 0) return 0;
+
+  let approvedCount = 0;
+  const chunkSize = 200;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const chunk = targets.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((p) => {
+      batch.update(doc(db, 'payrolls', p.id), {
+        status: 'Disetujui Bendahara',
+        updatedAt: serverTimestamp(),
+      });
+      approvedCount++;
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'payrolls');
+    }
+  }
+  return approvedCount;
+}
+
 export async function deletePayrollRecord(payrollId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'payrolls', payrollId));

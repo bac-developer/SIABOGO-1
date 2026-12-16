@@ -180,6 +180,9 @@ function parseStatusCell(raw: unknown): PayrollStatus {
   ) {
     return 'Dibayarkan';
   }
+  if (val.includes('setuju') || val.includes('approve')) {
+    return 'Disetujui Bendahara';
+  }
   return 'Draft';
 }
 
@@ -552,7 +555,7 @@ export function downloadPayrollExcelTemplate(defaultMonthKey: string): void {
     ['Kategori', 'Isi salah satu: Tenaga Pendidik | Tenaga Kependidikan | Kepala Sekolah'],
     ['Jabatan', 'Contoh: Guru Kelas 4A, Staf Tata Usaha, Kepala Sekolah'],
     ['Bulan (YYYY-MM)', `Format tahun-bulan, contoh: ${monthKey}. Jika kosong akan mengikuti bulan default di modal.`],
-    ['Status', 'Isi: Draft atau Dibayarkan'],
+    ['Status', 'Isi: Draft, Disetujui Bendahara, atau Dibayarkan'],
     ['Komponen Penerimaan', 'Gaji Pokok, Tunjangan Jabatan, Tunjangan Beras, Tunjangan Jam Tambahan, Tunjangan Lainnya (angka rupiah tanpa titik/Rp lebih disarankan)'],
     ['Komponen Pengurang', 'Potongan BPJS Kesehatan, BPJS Ketenagakerjaan, Dana Sosial, Tabungan, Kasbon, Potongan Lainnya'],
   ];

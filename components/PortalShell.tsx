@@ -11,6 +11,7 @@ import { ParentDashboard } from './ParentDashboard';
 import { AdminDashboard } from './AdminDashboard';
 import { PendingVerificationScreen } from './PendingVerificationScreen';
 import { StaffDashboard } from './StaffDashboard';
+import { TreasurerDashboard } from './TreasurerDashboard';
 
 export function PortalShell() {
   const {
@@ -19,6 +20,7 @@ export function PortalShell() {
     loadingAuth,
     profileLoadError,
     isAdmin,
+    isTreasurer,
     isApprovedStaffOrPrincipal,
     isPendingVerification,
     isRejectedVerification,
@@ -86,6 +88,9 @@ export function PortalShell() {
     } else if (isAdmin) {
       viewKey = 'admin';
       content = <AdminDashboard />;
+    } else if (isTreasurer) {
+      viewKey = 'treasurer';
+      content = <TreasurerDashboard />;
     } else if (isPendingVerification || isRejectedVerification) {
       viewKey = 'pending-verification';
       content = <PendingVerificationScreen />;

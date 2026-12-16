@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'parent' | 'staff' | 'principal';
+export type UserRole = 'admin' | 'parent' | 'staff' | 'principal' | 'treasurer';
 
 export type VerificationStatus = 'pending' | 'approved' | 'rejected';
 
@@ -13,7 +13,7 @@ export const EMPLOYEE_CATEGORIES: EmployeeCategory[] = [
   'Kepala Sekolah',
 ];
 
-export type PayrollStatus = 'Draft' | 'Dibayarkan';
+export type PayrollStatus = 'Draft' | 'Disetujui Bendahara' | 'Dibayarkan';
 
 export type PaymentType =
   | 'SPP Bulanan'
@@ -58,6 +58,7 @@ export const SCHOOL_INFO = {
     'sdbopkri.gondolayu@gmail.com',
     'bogotaacademiccenter@gmail.com',
   ] as readonly string[],
+  treasurerEmails: ['eniutaminingsih83@guru.sd.belajar.id'] as readonly string[],
   signatories: {
     kasir: {
       role: 'Kasir',

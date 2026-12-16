@@ -706,7 +706,7 @@ export function AdminDashboard() {
 
   const staffUsers = useMemo(() => {
     const list = userAccounts.filter(
-      (u) => u.role === 'staff' || u.role === 'principal'
+      (u) => u.role === 'staff' || u.role === 'principal' || u.role === 'treasurer'
     );
     const order: Record<string, number> = { pending: 0, approved: 1, rejected: 2 };
     return list.sort(
@@ -2394,10 +2394,15 @@ export function AdminDashboard() {
                                       </div>
                                     )}
                                   </div>
+                                ) : pr.status === 'Disetujui Bendahara' ? (
+                                  <span className="inline-flex items-center gap-1 font-medium text-sky-700 whitespace-nowrap">
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    Disetujui Bendahara
+                                  </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 font-medium text-amber-700 whitespace-nowrap">
                                     <Clock className="w-3.5 h-3.5" />
-                                    Draft
+                                    Draft (Menunggu Bendahara)
                                   </span>
                                 )}
                               </td>
@@ -2658,7 +2663,11 @@ export function AdminDashboard() {
                       )?.id ||
                       '';
                     const roleText =
-                      u.role === 'principal' ? 'Kepala Sekolah' : 'Guru / Karyawan';
+                      u.role === 'principal'
+                        ? 'Kepala Sekolah'
+                        : u.role === 'treasurer'
+                        ? 'Bendahara & Guru'
+                        : 'Guru / Karyawan';
 
                     return (
                       <div

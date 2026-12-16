@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import { AlertCircle, CheckCircle2, Clock, Download, Printer, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Download, Printer, ShieldCheck, X } from 'lucide-react';
 import { PayrollRecord, SCHOOL_INFO } from '@/lib/types';
 import { formatDateId, formatRupiah, terbilangRupiah } from '@/lib/format';
 import { downloadSalarySlipPdf } from '@/lib/pdf';
@@ -283,6 +283,11 @@ export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
                       <CheckCircle2 className="w-4 h-4" />
                       DIBAYARKAN
+                    </span>
+                  ) : payroll.status === 'Disetujui Bendahara' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700">
+                      <ShieldCheck className="w-4 h-4" />
+                      DISETUJUI BENDAHARA
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">

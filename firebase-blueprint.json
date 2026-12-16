@@ -47,7 +47,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "parent", "staff", "principal"],
+          "enum": ["admin", "parent", "staff", "principal", "treasurer"],
           "maxLength": 20
         },
         "verificationStatus": {
@@ -477,8 +477,8 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Draft", "Dibayarkan"],
-          "maxLength": 20
+          "enum": ["Draft", "Disetujui Bendahara", "Dibayarkan"],
+          "maxLength": 30
         },
         "paidAt": {
           "type": "string",
