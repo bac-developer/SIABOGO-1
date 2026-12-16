@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import {
   collection,
   doc,
@@ -38,7 +39,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
+import { db } from '@/lib/firebase';
 import { useAuth } from './AuthContext';
 import {
   EmployeeRecord,
@@ -95,6 +96,7 @@ import { ReceiptModal } from './ReceiptModal';
 import { SalarySlipModal } from './SalarySlipModal';
 import {
   BulkBillModal,
+  BulkDeleteStudentsModal,
   CsvUploadModal,
   EmployeeFormModal,
   PaymentFormModal,
@@ -143,7 +145,8 @@ export function AdminDashboard() {
     academicYear: '2026/2027',
   });
   const [loadingData, setLoadingData] = useState(true);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Filters
   const [paySearch, setPaySearch] = useState('');
@@ -155,13 +158,23 @@ export function AdminDashboard() {
   const [payrollMonthFilter, setPayrollMonthFilter] = useState(getCurrentMonthKey());
   const [employeeSearch, setEmployeeSearch] = useState('');
 
-  // Modals
+  // Modals & Delete Confirmations
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<StudentRecord | null>(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [bulkBillOpen, setBulkBillOpen] = useState(false);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [bulkDeleteStudentsOpen, setBulkDeleteStudentsOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    kind: 'payment' | 'student' | 'payroll' | 'employee';
+    id: string;
+    label: string;
+    parentUid?: string;
+    userUid?: string;
+  } | null>(null);
+  const [deletingSingle, setDeletingSingle] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [seedingPayroll, setSeedingPayroll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -178,16 +191,30 @@ export function AdminDashboard() {
   const [selectedEmpForUser, setSelectedEmpForUser] = useState<Record<string, string>>({});
   const [verifyingUid, setVerifyingUid] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
-  };
+  const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ msg, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAdmin) return;
 
     const unsubStudents = onSnapshot(
-      query(collection(db, 'students'), limit(400)),
+      query(collection(db, 'students'), limit(1000)),
       (snap) => {
         const list: StudentRecord[] = snap.docs.map((d) => ({
           id: d.id,
@@ -197,11 +224,15 @@ export function AdminDashboard() {
         setStudents(list);
         setLoadingData(false);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'students')
+      (err) => {
+        console.error('Students snapshot error:', err);
+        setLoadingData(false);
+        showToast('Gagal memuat data siswa. Periksa koneksi atau hak akses Anda.', 'error');
+      }
     );
 
     const unsubPayments = onSnapshot(
-      query(collection(db, 'payments'), limit(600)),
+      query(collection(db, 'payments'), limit(1500)),
       (snap) => {
         const list: PaymentRecord[] = snap.docs.map((d) => ({
           id: d.id,
@@ -210,7 +241,10 @@ export function AdminDashboard() {
         list.sort((a, b) => (b.monthKey || '').localeCompare(a.monthKey || ''));
         setPayments(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'payments')
+      (err) => {
+        console.error('Payments snapshot error:', err);
+        showToast('Gagal memuat data pembayaran.', 'error');
+      }
     );
 
     const unsubSettings = onSnapshot(
@@ -223,7 +257,10 @@ export function AdminDashboard() {
           });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, 'schoolSettings/default')
+      (err) => {
+        console.error('SchoolSettings snapshot error:', err);
+        showToast('Gagal memuat pengaturan sekolah.', 'error');
+      }
     );
 
     const unsubReports = onSnapshot(
@@ -236,11 +273,14 @@ export function AdminDashboard() {
         list.sort((a, b) => b.monthKey.localeCompare(a.monthKey));
         setReports(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'monthlyReports')
+      (err) => {
+        console.error('MonthlyReports snapshot error:', err);
+        showToast('Gagal memuat arsip laporan bulanan.', 'error');
+      }
     );
 
     const unsubEmployees = onSnapshot(
-      query(collection(db, 'employees'), limit(300)),
+      query(collection(db, 'employees'), limit(500)),
       (snap) => {
         const list: EmployeeRecord[] = snap.docs.map((d) =>
           normalizeEmployee({
@@ -251,11 +291,14 @@ export function AdminDashboard() {
         list.sort((a, b) => a.name.localeCompare(b.name));
         setEmployees(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'employees')
+      (err) => {
+        console.error('Employees snapshot error:', err);
+        showToast('Gagal memuat data pegawai.', 'error');
+      }
     );
 
     const unsubPayrolls = onSnapshot(
-      query(collection(db, 'payrolls'), limit(500)),
+      query(collection(db, 'payrolls'), limit(1000)),
       (snap) => {
         const list: PayrollRecord[] = snap.docs.map((d) =>
           normalizePayroll({
@@ -266,11 +309,14 @@ export function AdminDashboard() {
         list.sort((a, b) => a.employeeName.localeCompare(b.employeeName));
         setPayrolls(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'payrolls')
+      (err) => {
+        console.error('Payrolls snapshot error:', err);
+        showToast('Gagal memuat data penggajian.', 'error');
+      }
     );
 
     const unsubUsers = onSnapshot(
-      query(collection(db, 'users'), limit(300)),
+      query(collection(db, 'users'), limit(500)),
       (snap) => {
         const list: UserProfile[] = snap.docs.map((d) => ({
           uid: d.id,
@@ -278,7 +324,10 @@ export function AdminDashboard() {
         }));
         setUserAccounts(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+      (err) => {
+        console.error('Users snapshot error:', err);
+        showToast('Gagal memuat daftar akun pengguna.', 'error');
+      }
     );
 
     return () => {
@@ -290,7 +339,7 @@ export function AdminDashboard() {
       unsubPayrolls();
       unsubUsers();
     };
-  }, [authReady, firebaseUser, isAdmin]);
+  }, [authReady, firebaseUser, isAdmin, showToast]);
 
   const studentMap = useMemo(() => {
     const map = new Map<string, StudentRecord>();
@@ -372,6 +421,80 @@ export function AdminDashboard() {
     );
   }, [students, studentSearch]);
 
+  const validStudentIdSet = useMemo(() => new Set(students.map((s) => s.id)), [students]);
+  const activeSelectedStudentIds = useMemo(
+    () => selectedStudentIds.filter((id) => validStudentIdSet.has(id)),
+    [selectedStudentIds, validStudentIdSet]
+  );
+  const selectedStudentObjects = useMemo(() => {
+    const selSet = new Set(activeSelectedStudentIds);
+    return students.filter((s) => selSet.has(s.id));
+  }, [students, activeSelectedStudentIds]);
+  const existingUserUids = useMemo(
+    () => new Set(userAccounts.map((u) => u.uid)),
+    [userAccounts]
+  );
+
+  const allFilteredSelected =
+    filteredStudents.length > 0 &&
+    filteredStudents.every((s) => activeSelectedStudentIds.includes(s.id));
+
+  const toggleStudentSelection = (id: string) => {
+    setSelectedStudentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllFilteredStudents = () => {
+    const visibleIds = filteredStudents.map((s) => s.id);
+    if (visibleIds.length === 0) return;
+    if (allFilteredSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedStudentIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedStudentIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const runPdfDownload = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error('PDF generation error:', err);
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat atau mengunduh dokumen PDF.',
+        'error'
+      );
+    }
+  };
+
+  const handleConfirmSingleDelete = async () => {
+    if (!confirmDelete) return;
+    setDeletingSingle(true);
+    try {
+      if (confirmDelete.kind === 'payment') {
+        await deletePaymentRecord(confirmDelete.id);
+        showToast('Catatan pembayaran berhasil dihapus.');
+      } else if (confirmDelete.kind === 'student') {
+        await deleteStudentRecord(confirmDelete.id, confirmDelete.parentUid);
+        setSelectedStudentIds((prev) => prev.filter((id) => id !== confirmDelete.id));
+        showToast('Data siswa berhasil dihapus.');
+      } else if (confirmDelete.kind === 'payroll') {
+        await deletePayrollRecord(confirmDelete.id);
+        showToast('Slip gaji berhasil dihapus.');
+      } else if (confirmDelete.kind === 'employee') {
+        await deleteEmployeeRecord(confirmDelete.id, confirmDelete.userUid);
+        showToast('Data pegawai berhasil dihapus.');
+      }
+      setConfirmDelete(null);
+    } catch (err) {
+      console.error('Delete record error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus data.', 'error');
+    } finally {
+      setDeletingSingle(false);
+    }
+  };
+
   const reportStats = useMemo(() => {
     const items = payments.filter((p) => p.monthKey === reportMonth);
     const totalTarget = items.reduce((s, p) => s + p.amount, 0);
@@ -422,29 +545,49 @@ export function AdminDashboard() {
     try {
       await seedSampleSchoolData();
       showToast('Data contoh 5 siswa dan tagihan berhasil dimuat.');
+    } catch (err) {
+      console.error('Seed demo error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal memuat data contoh siswa.', 'error');
     } finally {
       setSeeding(false);
     }
   };
 
   const handleMarkPaid = async (payment: PaymentRecord) => {
-    await adminUpdatePaymentStatus({
-      payment,
-      status: 'Lunas',
-      paymentMethod: payment.paymentMethod || 'Virtual Account Sekolah',
-    });
-    showToast(`Pembayaran ${payment.studentName} berhasil diverifikasi LUNAS.`);
+    try {
+      await adminUpdatePaymentStatus({
+        payment,
+        status: 'Lunas',
+        paymentMethod: payment.paymentMethod || 'Virtual Account Sekolah',
+      });
+      showToast(`Pembayaran ${payment.studentName} berhasil diverifikasi LUNAS.`);
+    } catch (err) {
+      console.error('Mark paid error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal memverifikasi pembayaran.', 'error');
+    }
   };
 
   const handleExportReportCsv = () => {
-    const header = 'NIS,Nama Siswa,Kelas,Jenis Pembayaran,Periode,Virtual Account,Nominal,Status,No Kwitansi,Tanggal Bayar\n';
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header =
+      'NIS,Nama Siswa,Kelas,Jenis Pembayaran,Periode,Virtual Account,Nominal,Status,No Kwitansi,Tanggal Bayar\n';
     const rows = reportStats.items
-      .map(
-        (p) =>
-          `"${p.nis}","${p.studentName}","${p.className}","${p.paymentType}","${p.period}","${p.virtualAccount}",${p.amount},"${p.status}","${p.receiptNumber}","${p.paidAt}"`
+      .map((p) =>
+        [
+          esc(p.nis),
+          esc(p.studentName),
+          esc(p.className),
+          esc(p.paymentType),
+          esc(p.period),
+          esc(p.virtualAccount),
+          p.amount,
+          esc(p.status),
+          esc(p.receiptNumber),
+          esc(p.paidAt),
+        ].join(',')
       )
       .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -455,23 +598,28 @@ export function AdminDashboard() {
 
   const handleArchiveAndSendReport = async () => {
     const monthLabel = formatMonthLabel(reportMonth);
-    await archiveMonthlyReport({
-      monthKey: reportMonth,
-      monthLabel,
-      totalTarget: reportStats.totalTarget,
-      totalCollected: reportStats.totalCollected,
-      totalPending: reportStats.totalPending,
-      totalUnpaid: reportStats.totalUnpaid,
-      paidCount: reportStats.paidCount,
-      unpaidCount: reportStats.unpaidCount,
-      generatedByEmail: firebaseUser?.email || SCHOOL_INFO.adminEmail,
-      sentToEmail: settings.reportRecipientEmail || SCHOOL_INFO.adminEmail,
-    });
-    await saveSchoolSettings({
-      ...settings,
-      lastAutoReportSentAt: new Date().toISOString(),
-    });
-    showToast(`Arsip laporan bulanan ${monthLabel} tersimpan.`);
+    try {
+      await archiveMonthlyReport({
+        monthKey: reportMonth,
+        monthLabel,
+        totalTarget: reportStats.totalTarget,
+        totalCollected: reportStats.totalCollected,
+        totalPending: reportStats.totalPending,
+        totalUnpaid: reportStats.totalUnpaid,
+        paidCount: reportStats.paidCount,
+        unpaidCount: reportStats.unpaidCount,
+        generatedByEmail: firebaseUser?.email || SCHOOL_INFO.adminEmail,
+        sentToEmail: settings.reportRecipientEmail || SCHOOL_INFO.adminEmail,
+      });
+      await saveSchoolSettings({
+        ...settings,
+        lastAutoReportSentAt: new Date().toISOString(),
+      });
+      showToast(`Arsip laporan bulanan ${monthLabel} tersimpan.`);
+    } catch (err) {
+      console.error('Archive report error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal mengarsipkan laporan bulanan.', 'error');
+    }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -480,6 +628,9 @@ export function AdminDashboard() {
     try {
       await saveSchoolSettings(settings);
       showToast('Pengaturan pelaporan bulanan otomatis berhasil disimpan.');
+    } catch (err) {
+      console.error('Save settings error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
     } finally {
       setSavingSettings(false);
     }
@@ -487,7 +638,7 @@ export function AdminDashboard() {
 
   const handleCopyMessage = (id: string, text: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text);
+      navigator.clipboard.writeText(text).catch(console.error);
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 2000);
     }
@@ -575,6 +726,9 @@ export function AdminDashboard() {
     try {
       await seedSamplePayrollData();
       showToast('Data contoh 5 pegawai GTK/Kepala Sekolah & slip gaji berhasil dimuat.');
+    } catch (err) {
+      console.error('Seed payroll error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal memuat data contoh pegawai.', 'error');
     } finally {
       setSeedingPayroll(false);
     }
@@ -596,6 +750,9 @@ export function AdminDashboard() {
           `${created} slip gaji baru diterbitkan untuk periode ${formatMonthLabel(payrollMonthFilter)}.`
         );
       }
+    } catch (err) {
+      console.error('Bulk payroll error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal menerbitkan slip gaji massal.', 'error');
     } finally {
       setGeneratingBulkPayroll(false);
     }
@@ -690,6 +847,9 @@ export function AdminDashboard() {
         employee,
       });
       showToast(`Akun ${targetUser.name} berhasil diverifikasi dan dihubungkan ke ${employee.name}.`);
+    } catch (err) {
+      console.error('Approve staff error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal menyetujui akun GTK.', 'error');
     } finally {
       setVerifyingUid(null);
     }
@@ -703,6 +863,9 @@ export function AdminDashboard() {
         status: 'rejected',
       });
       showToast(`Permintaan verifikasi ${targetUser.name} ditolak.`);
+    } catch (err) {
+      console.error('Reject staff error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal menolak akun GTK.', 'error');
     } finally {
       setVerifyingUid(null);
     }
@@ -735,9 +898,21 @@ export function AdminDashboard() {
     <div className="min-h-screen bg-[#F8FAFC] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-white border-r border-slate-200 shrink-0">
-        <div className="px-6 py-5 border-b border-slate-200">
-          <div className="text-lg font-bold tracking-tight text-slate-900">SIABOGO</div>
-          <div className="text-xs text-slate-500 mt-0.5">Panel Admin Tata Usaha</div>
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
+          <Image
+            src={SCHOOL_INFO.logoUrl}
+            alt={`Logo ${SCHOOL_INFO.schoolName}`}
+            width={36}
+            height={36}
+            referrerPolicy="no-referrer"
+            className="w-9 h-9 object-contain shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-base font-bold tracking-tight text-slate-900 leading-tight">
+              {SCHOOL_INFO.portalName}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5 truncate">Panel Admin Tata Usaha</div>
+          </div>
         </div>
 
         <nav className="flex-1 p-4 space-y-1">
@@ -783,7 +958,9 @@ export function AdminDashboard() {
 
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
           <div className="font-semibold text-slate-900">{SCHOOL_INFO.schoolName}</div>
-          <div className="truncate">{firebaseUser?.email}</div>
+          <div className="text-[11px] leading-relaxed text-slate-500">{SCHOOL_INFO.address}</div>
+          <div className="text-[11px] font-mono text-slate-500">Telp. {SCHOOL_INFO.phone}</div>
+          <div className="truncate pt-1 border-t border-slate-100">{firebaseUser?.email}</div>
         </div>
       </aside>
 
@@ -795,8 +972,18 @@ export function AdminDashboard() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-64 bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-bold text-slate-900">SIABOGO Admin</span>
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Image
+                  src={SCHOOL_INFO.logoUrl}
+                  alt={`Logo ${SCHOOL_INFO.schoolName}`}
+                  width={28}
+                  height={28}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 object-contain shrink-0"
+                />
+                <span className="font-bold text-slate-900 truncate">{SCHOOL_INFO.portalName} Admin</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -867,14 +1054,28 @@ export function AdminDashboard() {
         </header>
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
-          {toastMessage && (
-            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between gap-3 text-xs font-medium text-emerald-900">
+          {toast && (
+            <div
+              className={`p-3.5 border rounded-lg flex items-center justify-between gap-3 text-xs font-medium ${
+                toast.type === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
               <span className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                {toastMessage}
+                {toast.type === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                )}
+                {toast.msg}
               </span>
-              <button type="button" onClick={() => setToastMessage(null)}>
-                <X className="w-4 h-4 text-emerald-700" />
+              <button type="button" onClick={() => setToast(null)}>
+                <X
+                  className={`w-4 h-4 ${
+                    toast.type === 'error' ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                />
               </button>
             </div>
           )}
@@ -1258,7 +1459,7 @@ export function AdminDashboard() {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => downloadReceiptPdf(p, student)}
+                                      onClick={() => void runPdfDownload(() => downloadReceiptPdf(p, student))}
                                       className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
                                     >
                                       <Download className="w-3.5 h-3.5" />
@@ -1271,7 +1472,7 @@ export function AdminDashboard() {
                                   href={waUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  onClick={() => markReminderSent(p.id)}
+                                  onClick={() => void markReminderSent(p.id).catch(console.error)}
                                   title={
                                     parentWa
                                       ? `Kirim WhatsApp ke ${parentWa}`
@@ -1301,7 +1502,13 @@ export function AdminDashboard() {
 
                                 <button
                                   type="button"
-                                  onClick={() => deletePaymentRecord(p.id)}
+                                  onClick={() =>
+                                    setConfirmDelete({
+                                      kind: 'payment',
+                                      id: p.id,
+                                      label: `${p.paymentType} · ${p.studentName} (${p.period})`,
+                                    })
+                                  }
                                   title="Hapus Transaksi"
                                   className="p-1.5 text-slate-400 hover:text-red-700 rounded-lg"
                                 >
@@ -1335,6 +1542,17 @@ export function AdminDashboard() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      disabled={students.length === 0}
+                      onClick={() => setBulkDeleteStudentsOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100/70 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Masal
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCsvModalOpen(true)}
@@ -1357,6 +1575,31 @@ export function AdminDashboard() {
                 </div>
               </div>
 
+              {isSuperAdmin && activeSelectedStudentIds.length > 0 && (
+                <div className="px-5 py-3 bg-red-50/70 border-b border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="font-semibold text-red-900">
+                    {activeSelectedStudentIds.length} siswa dipilih untuk tindakan masal
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStudentIds([])}
+                      className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                    >
+                      Batal Pilih
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkDeleteStudentsOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-white bg-red-700 hover:bg-red-800 rounded-lg"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Terpilih ({activeSelectedStudentIds.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {filteredStudents.length === 0 ? (
                 <div className="p-10 text-center space-y-3">
                   <div className="text-sm font-semibold text-slate-900">
@@ -1372,6 +1615,17 @@ export function AdminDashboard() {
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                        {isSuperAdmin && (
+                          <th className="py-3 px-4 w-10">
+                            <input
+                              type="checkbox"
+                              checked={allFilteredSelected}
+                              onChange={toggleSelectAllFilteredStudents}
+                              aria-label="Pilih semua siswa tampil"
+                              className="rounded border-slate-300 text-emerald-700"
+                            />
+                          </th>
+                        )}
                         <th className="py-3 px-4">Siswa</th>
                         <th className="py-3 px-4">Virtual Account (SPP / Kegiatan / Ekskul)</th>
                         <th className="py-3 px-4">Orang Tua &amp; Kontak WA</th>
@@ -1382,6 +1636,17 @@ export function AdminDashboard() {
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {filteredStudents.map((s) => (
                         <tr key={s.id} className="hover:bg-slate-50/70">
+                          {isSuperAdmin && (
+                            <td className="py-3 px-4">
+                              <input
+                                type="checkbox"
+                                checked={activeSelectedStudentIds.includes(s.id)}
+                                onChange={() => toggleStudentSelection(s.id)}
+                                aria-label={`Pilih ${s.name}`}
+                                className="rounded border-slate-300 text-emerald-700"
+                              />
+                            </td>
+                          )}
                           <td className="py-3 px-4">
                             <div className="font-semibold text-sm text-slate-900">{s.name}</div>
                             <div className="text-slate-500 font-mono mt-0.5">
@@ -1446,7 +1711,14 @@ export function AdminDashboard() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => deleteStudentRecord(s.id, s.parentUid)}
+                                onClick={() =>
+                                  setConfirmDelete({
+                                    kind: 'student',
+                                    id: s.id,
+                                    label: `${s.name} (NIS ${s.nis})`,
+                                    parentUid: s.parentUid,
+                                  })
+                                }
                                 title="Hapus Siswa"
                                 className="p-1.5 text-slate-400 hover:text-red-700 border border-slate-300 rounded-lg"
                               >
@@ -1501,15 +1773,17 @@ export function AdminDashboard() {
                     <button
                       type="button"
                       onClick={() =>
-                        downloadMonthlyReportPdf({
-                          monthLabel: formatMonthLabel(reportMonth),
-                          monthKey: reportMonth,
-                          payments: reportStats.items,
-                          totalTarget: reportStats.totalTarget,
-                          totalCollected: reportStats.totalCollected,
-                          totalPending: reportStats.totalPending,
-                          totalUnpaid: reportStats.totalUnpaid,
-                        })
+                        void runPdfDownload(() =>
+                          downloadMonthlyReportPdf({
+                            monthLabel: formatMonthLabel(reportMonth),
+                            monthKey: reportMonth,
+                            payments: reportStats.items,
+                            totalTarget: reportStats.totalTarget,
+                            totalCollected: reportStats.totalCollected,
+                            totalPending: reportStats.totalPending,
+                            totalUnpaid: reportStats.totalUnpaid,
+                          })
+                        )
                       }
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                     >
@@ -1648,7 +1922,10 @@ export function AdminDashboard() {
                         max={31}
                         value={settings.closingDay}
                         onChange={(e) =>
-                          setSettings((s) => ({ ...s, closingDay: Number(e.target.value) }))
+                          setSettings((s) => ({
+                            ...s,
+                            closingDay: Math.min(31, Math.max(1, Number(e.target.value) || 1)),
+                          }))
                         }
                         className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                       />
@@ -1665,7 +1942,10 @@ export function AdminDashboard() {
                         onChange={(e) =>
                           setSettings((s) => ({
                             ...s,
-                            reminderDayOfMonth: Number(e.target.value),
+                            reminderDayOfMonth: Math.min(
+                              31,
+                              Math.max(1, Number(e.target.value) || 1)
+                            ),
                           }))
                         }
                         className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
@@ -1859,7 +2139,7 @@ export function AdminDashboard() {
                             href={waUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={() => markReminderSent(p.id)}
+                            onClick={() => void markReminderSent(p.id).catch(console.error)}
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                           >
                             <Send className="w-3.5 h-3.5" />
@@ -2004,14 +2284,16 @@ export function AdminDashboard() {
                     <button
                       type="button"
                       onClick={() =>
-                        downloadMonthlyPayrollReportPdf({
-                          monthLabel: formatMonthLabel(payrollMonthFilter),
-                          monthKey: payrollMonthFilter,
-                          payrolls: monthlyPayrolls,
-                          totalGross: payrollStats.totalGross,
-                          totalDeductions: payrollStats.totalDeductions,
-                          totalNet: payrollStats.totalNet,
-                        })
+                        void runPdfDownload(() =>
+                          downloadMonthlyPayrollReportPdf({
+                            monthLabel: formatMonthLabel(payrollMonthFilter),
+                            monthKey: payrollMonthFilter,
+                            payrolls: monthlyPayrolls,
+                            totalGross: payrollStats.totalGross,
+                            totalDeductions: payrollStats.totalDeductions,
+                            totalNet: payrollStats.totalNet,
+                          })
+                        )
                       }
                       disabled={monthlyPayrolls.length === 0}
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
@@ -2125,10 +2407,20 @@ export function AdminDashboard() {
                                     <button
                                       type="button"
                                       onClick={async () => {
-                                        await markPayrollPaid(pr);
-                                        showToast(
-                                          `Gaji ${pr.employeeName} ditandai sudah dibayarkan.`
-                                        );
+                                        try {
+                                          await markPayrollPaid(pr);
+                                          showToast(
+                                            `Gaji ${pr.employeeName} ditandai sudah dibayarkan.`
+                                          );
+                                        } catch (err) {
+                                          console.error('Mark payroll paid error:', err);
+                                          showToast(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Gagal menandai slip gaji dibayarkan.',
+                                            'error'
+                                          );
+                                        }
                                       }}
                                       className="px-2.5 py-1.5 font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                                     >
@@ -2145,7 +2437,7 @@ export function AdminDashboard() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => downloadSalarySlipPdf(pr)}
+                                    onClick={() => void runPdfDownload(() => downloadSalarySlipPdf(pr))}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
                                   >
                                     <Download className="w-3.5 h-3.5" />
@@ -2173,7 +2465,13 @@ export function AdminDashboard() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => deletePayrollRecord(pr.id)}
+                                    onClick={() =>
+                                      setConfirmDelete({
+                                        kind: 'payroll',
+                                        id: pr.id,
+                                        label: `Slip gaji ${pr.employeeName} (${pr.period})`,
+                                      })
+                                    }
                                     title="Hapus Slip Gaji"
                                     className="p-1.5 text-slate-400 hover:text-red-700 rounded-lg"
                                   >
@@ -2299,7 +2597,14 @@ export function AdminDashboard() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => deleteEmployeeRecord(emp.id)}
+                                    onClick={() =>
+                                      setConfirmDelete({
+                                        kind: 'employee',
+                                        id: emp.id,
+                                        label: `${emp.name} (${emp.position})`,
+                                        userUid: emp.userUid,
+                                      })
+                                    }
                                     title="Hapus Pegawai"
                                     className="p-1.5 text-slate-400 hover:text-red-700 border border-slate-300 rounded-lg"
                                   >
@@ -2470,6 +2775,7 @@ export function AdminDashboard() {
             setStudentModalOpen(false);
             setEditingStudent(null);
           }}
+          onSuccess={(msg) => showToast(msg)}
         />
       )}
 
@@ -2486,6 +2792,7 @@ export function AdminDashboard() {
           isOpen={paymentModalOpen}
           students={students}
           onClose={() => setPaymentModalOpen(false)}
+          onSuccess={(msg) => showToast(msg)}
         />
       )}
 
@@ -2497,6 +2804,74 @@ export function AdminDashboard() {
           onClose={() => setBulkBillOpen(false)}
           onSuccess={(count) => showToast(`${count} tagihan baru berhasil diterbitkan.`)}
         />
+      )}
+
+      {bulkDeleteStudentsOpen && isSuperAdmin && (
+        <BulkDeleteStudentsModal
+          key={`bulk-del-${activeSelectedStudentIds.length}-${students.length}`}
+          isOpen={bulkDeleteStudentsOpen}
+          isSuperAdmin={isSuperAdmin}
+          students={students}
+          selectedStudents={selectedStudentObjects}
+          payments={payments}
+          existingUserUids={existingUserUids}
+          onClose={() => setBulkDeleteStudentsOpen(false)}
+          onSuccess={({ deletedStudents, deletedPayments }) => {
+            setSelectedStudentIds([]);
+            const paymentText =
+              deletedPayments > 0 ? ` dan ${deletedPayments} tagihan terkait` : '';
+            showToast(`${deletedStudents} data siswa${paymentText} berhasil dihapus.`);
+          }}
+        />
+      )}
+
+      {confirmDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-700" />
+                <h3 className="text-base font-semibold text-slate-900">Konfirmasi Hapus Data</h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingSingle}
+                onClick={() => setConfirmDelete(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="mt-4 text-xs text-slate-600 space-y-2">
+              <p>Apakah Anda yakin ingin menghapus data berikut secara permanen?</p>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-900">
+                {confirmDelete.label}
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingSingle}
+                onClick={() => setConfirmDelete(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingSingle}
+                onClick={handleConfirmSingleDelete}
+                className="px-4 py-2 text-xs font-medium text-white bg-red-700 hover:bg-red-800 disabled:opacity-60 rounded-lg"
+              >
+                {deletingSingle ? 'Menghapus...' : 'Ya, Hapus Data'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {employeeModalOpen && (

@@ -393,7 +393,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, `users/${currentUid}`);
+        console.error('Firestore Error (users listener):', error);
+        setProfileLoadError(
+          'Koneksi ke profil akun sedang terganggu. Silakan muat ulang jika data belum tampil.'
+        );
       }
     );
     return unsubscribe;
@@ -506,7 +509,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, `employees/${linkedEmployeeId}`);
+        console.error('Firestore Error (employees listener):', error);
+        setAuthError('Data kepegawaian sedang diperbarui atau akses berubah.');
       }
     );
 
@@ -585,7 +589,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const cleanParentName = clampString(parentName, MAX_LENGTHS.name);
       const cleanWa = clampString(normalizeWaNumber(parentWa), MAX_LENGTHS.waNumber);
-      const cleanEmail = clampString(firebaseUser.email, MAX_LENGTHS.email);
+      const cleanEmail = clampString(firebaseUser.email, MAX_LENGTHS.email).toLowerCase();
 
       if (!cleanParentName || !cleanWa) {
         throw new Error('Nama orang tua dan nomor WhatsApp wajib diisi.');
@@ -686,7 +690,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         MAX_LENGTHS.position
       );
       const cleanWa = clampString(normalizeWaNumber(waNumber), MAX_LENGTHS.waNumber);
-      const cleanEmail = clampString(firebaseUser.email, MAX_LENGTHS.email);
+      const cleanEmail = clampString(firebaseUser.email, MAX_LENGTHS.email).toLowerCase();
 
       if (!cleanName || !cleanWa) {
         throw new Error('Nama lengkap dan nomor WhatsApp wajib diisi.');

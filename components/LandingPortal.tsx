@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { LoginRoleIntent, useAuth } from './AuthContext';
+import { SCHOOL_INFO } from '@/lib/types';
 
 const ROLE_OPTIONS: Array<{
   id: LoginRoleIntent;
@@ -82,8 +83,8 @@ export function LandingPortal() {
           <div className="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-white p-2.5 shadow-md ring-4 ring-white/15 flex items-center justify-center shrink-0">
             {!logoError ? (
               <Image
-                src="/logo-bogota.png"
-                alt="Logo SD BOPKRI Gondolayu Yogyakarta"
+                src={SCHOOL_INFO.logoUrl}
+                alt={`Logo ${SCHOOL_INFO.schoolName}`}
                 width={144}
                 height={144}
                 referrerPolicy="no-referrer"
@@ -100,13 +101,16 @@ export function LandingPortal() {
           </div>
 
           <h1 className="mt-7 text-2xl sm:text-3xl font-bold tracking-tight text-white text-balance">
-            SIABOGO
+            {SCHOOL_INFO.portalName}
           </h1>
           <p className="mt-2 text-sm font-semibold tracking-wide text-emerald-100">
-            SD BOPKRI GONDOLAYU YOGYAKARTA
+            {SCHOOL_INFO.schoolName.toUpperCase()}
           </p>
-          <p className="mt-3 text-xs text-slate-200/85 max-w-xs leading-relaxed">
-            Sistem Informasi, Administrasi dan Keuangan Sekolah
+          <p className="mt-2.5 text-xs text-slate-200/90 max-w-xs leading-relaxed">
+            {SCHOOL_INFO.portalFullName}
+          </p>
+          <p className="mt-3 text-[11px] text-slate-300/85 max-w-xs leading-relaxed">
+            {SCHOOL_INFO.address} · Telp. {SCHOOL_INFO.phone}
           </p>
         </section>
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { Clock, LogOut, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { SCHOOL_INFO } from '@/lib/types';
@@ -15,8 +16,23 @@ export function PendingVerificationScreen() {
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
       <header className="bg-white border-b border-slate-200 px-6 py-4">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
-          <div className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            SIABOGO · Status Verifikasi Akun
+          <div className="flex items-center gap-3 min-w-0">
+            <Image
+              src={SCHOOL_INFO.logoUrl}
+              alt={`Logo ${SCHOOL_INFO.schoolName}`}
+              width={36}
+              height={36}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-base font-bold tracking-tight text-slate-900 truncate">
+                {SCHOOL_INFO.portalName} · Status Verifikasi Akun
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                {SCHOOL_INFO.schoolName} · {SCHOOL_INFO.address} · Telp. {SCHOOL_INFO.phone}
+              </div>
+            </div>
           </div>
           <button
             type="button"

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -192,17 +193,111 @@ export async function deleteStudentRecord(studentId: string, parentUid?: string)
   batch.delete(doc(db, 'students', studentId));
   batch.delete(doc(db, 'studentDirectory', studentId));
   if (parentUid) {
-    batch.update(doc(db, 'users', parentUid), {
-      studentId: '',
-      studentName: '',
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      const userSnap = await getDoc(doc(db, 'users', parentUid));
+      if (userSnap.exists()) {
+        batch.update(doc(db, 'users', parentUid), {
+          studentId: '',
+          studentName: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Skip user unlink if parent profile cannot be read; student docs still get deleted
+    }
   }
   try {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `students/${studentId}`);
   }
+}
+
+export async function deleteStudentsBatch(params: {
+  students: StudentRecord[];
+  relatedPayments?: PaymentRecord[];
+  existingUserUids?: Set<string>;
+}): Promise<{ deletedStudents: number; deletedPayments: number }> {
+  const uniqueStudents = Array.from(
+    new Map(params.students.map((s) => [s.id, s])).values()
+  );
+  if (uniqueStudents.length === 0) {
+    return { deletedStudents: 0, deletedPayments: 0 };
+  }
+
+  const candidateParentUids = Array.from(
+    new Set(
+      uniqueStudents
+        .map((s) => s.parentUid)
+        .filter((uid): uid is string => Boolean(uid))
+    )
+  );
+
+  // Verify user doc existence (avoiding NOT_FOUND errors or truncation skips from UI limits)
+  const verifiedParentUids: string[] = [];
+  if (candidateParentUids.length > 0) {
+    const checks = await Promise.all(
+      candidateParentUids.map(async (uid) => {
+        if (params.existingUserUids?.has(uid)) {
+          return uid;
+        }
+        try {
+          const snap = await getDoc(doc(db, 'users', uid));
+          return snap.exists() ? uid : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const uid of checks) {
+      if (uid) verifiedParentUids.push(uid);
+    }
+  }
+
+  const uniquePayments = Array.from(
+    new Map((params.relatedPayments || []).map((p) => [p.id, p])).values()
+  );
+
+  type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: BatchOp[] = [];
+
+  for (const student of uniqueStudents) {
+    ops.push((b) => b.delete(doc(db, 'students', student.id)));
+    ops.push((b) => b.delete(doc(db, 'studentDirectory', student.id)));
+  }
+
+  for (const parentUid of verifiedParentUids) {
+    ops.push((b) =>
+      b.update(doc(db, 'users', parentUid), {
+        studentId: '',
+        studentName: '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  for (const payment of uniquePayments) {
+    ops.push((b) => b.delete(doc(db, 'payments', payment.id)));
+  }
+
+  const chunkSize = 400;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const chunk = ops.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      op(batch);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'students');
+    }
+  }
+
+  return {
+    deletedStudents: uniqueStudents.length,
+    deletedPayments: uniquePayments.length,
+  };
 }
 
 export async function createPaymentRecord(params: {
@@ -805,10 +900,24 @@ export async function createOrUpdateEmployee(
   }
 }
 
-export async function deleteEmployeeRecord(employeeId: string): Promise<void> {
+export async function deleteEmployeeRecord(employeeId: string, userUid?: string): Promise<void> {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'employees', employeeId));
   batch.delete(doc(db, 'staffDirectory', employeeId));
+  if (userUid) {
+    try {
+      const userSnap = await getDoc(doc(db, 'users', userUid));
+      if (userSnap.exists()) {
+        batch.update(doc(db, 'users', userUid), {
+          employeeId: '',
+          verificationStatus: 'pending',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Ignore user doc read errors so employee deletion still commits
+    }
+  }
   try {
     await batch.commit();
   } catch (err) {

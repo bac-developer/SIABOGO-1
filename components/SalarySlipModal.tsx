@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
-import { CheckCircle2, Clock, Download, Printer, X } from 'lucide-react';
+import React, { useState } from 'react';
+import Image from 'next/image';
+import { AlertCircle, CheckCircle2, Clock, Download, Printer, X } from 'lucide-react';
 import { PayrollRecord, SCHOOL_INFO } from '@/lib/types';
 import { formatDateId, formatRupiah, terbilangRupiah } from '@/lib/format';
 import { downloadSalarySlipPdf } from '@/lib/pdf';
@@ -12,9 +13,25 @@ interface SalarySlipModalProps {
 }
 
 export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
+  const [downloading, setDownloading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
   if (!payroll) return null;
 
   const totalDeduction = payroll.totalDeduction;
+
+  const handleDownloadPdf = async () => {
+    setDownloading(true);
+    setPdfError(null);
+    try {
+      await downloadSalarySlipPdf(payroll);
+    } catch (err) {
+      console.error('Salary slip PDF error:', err);
+      setPdfError(err instanceof Error ? err.message : 'Gagal mengunduh slip gaji PDF.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div
@@ -44,11 +61,12 @@ export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
             </button>
             <button
               type="button"
-              onClick={() => downloadSalarySlipPdf(payroll)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+              disabled={downloading}
+              onClick={handleDownloadPdf}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
-              Unduh PDF
+              {downloading ? 'Menyiapkan...' : 'Unduh PDF'}
             </button>
             <button
               type="button"
@@ -61,15 +79,32 @@ export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
           </div>
         </div>
 
+        {pdfError && (
+          <div className="no-print px-6 py-2.5 bg-red-50 border-b border-red-200 flex items-center justify-between gap-2 text-xs text-red-700">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {pdfError}
+            </span>
+            <button type="button" onClick={() => setPdfError(null)}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="p-6 sm:p-8 bg-white">
           <div className="border-2 border-slate-900 p-5 sm:p-6">
             <div className="border border-slate-300 p-5 sm:p-6">
               {/* Kop Sekolah */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b-2 border-emerald-700">
                 <div className="flex items-start gap-3.5">
-                  <div className="w-12 h-12 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold text-sm tracking-wide shrink-0">
-                    SBG
-                  </div>
+                  <Image
+                    src={SCHOOL_INFO.logoUrl}
+                    alt={`Logo ${SCHOOL_INFO.schoolName}`}
+                    width={52}
+                    height={52}
+                    referrerPolicy="no-referrer"
+                    className="w-13 h-13 object-contain shrink-0"
+                  />
                   <div>
                     <h3 className="text-base font-bold text-slate-900 tracking-tight">
                       {SCHOOL_INFO.schoolName.toUpperCase()}
@@ -256,7 +291,10 @@ export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
                     </span>
                   )}
 
-                  <div className="w-24 h-24 rounded-full border-2 border-emerald-700/80 flex items-center justify-center p-1 select-none">
+                  <div
+                    className="w-24 h-24 rounded-full border-2 border-emerald-700/80 flex items-center justify-center p-1 select-none"
+                    aria-label={`Stempel Sah ${SCHOOL_INFO.schoolName}`}
+                  >
                     <div className="w-full h-full rounded-full border border-emerald-700/60 flex flex-col items-center justify-center text-center px-1 text-emerald-800">
                       <span className="text-[6.5px] font-bold leading-tight tracking-wider">
                         SD BOPKRI GONDOLAYU
@@ -265,7 +303,7 @@ export function SalarySlipModal({ payroll, onClose }: SalarySlipModalProps) {
                         SLIP SAH
                       </span>
                       <span className="text-[6px] font-semibold leading-tight">
-                        YOGYAKARTA
+                        JETIS · YOGYAKARTA
                       </span>
                     </div>
                   </div>

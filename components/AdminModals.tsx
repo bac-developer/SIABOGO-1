@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   EMPLOYEE_CATEGORIES,
   EmployeeCategory,
   EmployeeRecord,
   PAYMENT_TYPES,
+  PaymentRecord,
   PaymentStatus,
   PaymentType,
   PayrollRecord,
@@ -31,6 +32,7 @@ import {
   createOrUpdatePayroll,
   createOrUpdateStudent,
   createPaymentRecord,
+  deleteStudentsBatch,
   generateBulkMonthlyBills,
   importPayrollsBatch,
   importStudentsBatch,
@@ -45,12 +47,14 @@ interface StudentFormModalProps {
   isOpen: boolean;
   editingStudent: StudentRecord | null;
   onClose: () => void;
+  onSuccess?: (msg: string) => void;
 }
 
 export function StudentFormModal({
   isOpen,
   editingStudent,
   onClose,
+  onSuccess,
 }: StudentFormModalProps) {
   const [nis, setNis] = useState(editingStudent?.nis || '');
   const [name, setName] = useState(editingStudent?.name || '');
@@ -106,6 +110,11 @@ export function StudentFormModal({
           ekskulNominal,
         },
         editingStudent || undefined
+      );
+      onSuccess?.(
+        editingStudent
+          ? `Data siswa ${name} berhasil diperbarui.`
+          : `Data siswa ${name} berhasil ditambahkan.`
       );
       onClose();
     } catch (err) {
@@ -236,7 +245,7 @@ export function StudentFormModal({
                   type="number"
                   min={0}
                   value={sppNominal}
-                  onChange={(e) => setSppNominal(Number(e.target.value))}
+                  onChange={(e) => setSppNominal(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                 />
               </div>
@@ -256,7 +265,7 @@ export function StudentFormModal({
                   type="number"
                   min={0}
                   value={kegiatanNominal}
-                  onChange={(e) => setKegiatanNominal(Number(e.target.value))}
+                  onChange={(e) => setKegiatanNominal(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                 />
               </div>
@@ -276,7 +285,7 @@ export function StudentFormModal({
                   type="number"
                   min={0}
                   value={ekskulNominal}
-                  onChange={(e) => setEkskulNominal(Number(e.target.value))}
+                  onChange={(e) => setEkskulNominal(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                 />
               </div>
@@ -314,6 +323,7 @@ interface CsvUploadModalProps {
 export function CsvUploadModal({ isOpen, onClose, onSuccess }: CsvUploadModalProps) {
   const [parsedRows, setParsedRows] = useState<ParsedCsvStudent[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [importError, setImportError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
   if (!isOpen) return null;
@@ -331,7 +341,9 @@ export function CsvUploadModal({ isOpen, onClose, onSuccess }: CsvUploadModalPro
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setImportError(null);
     const reader = new FileReader();
     reader.onload = (ev) => {
       const text = String(ev.target?.result || '');
@@ -339,18 +351,25 @@ export function CsvUploadModal({ isOpen, onClose, onSuccess }: CsvUploadModalPro
       setParsedRows(res.rows);
       setParseErrors(res.errors);
     };
+    reader.onerror = () => {
+      setParsedRows([]);
+      setParseErrors(['Gagal membaca file CSV yang dipilih.']);
+    };
     reader.readAsText(file);
   };
 
   const handleImport = async () => {
     if (parsedRows.length === 0) return;
     setImporting(true);
+    setImportError(null);
     try {
       const count = await importStudentsBatch(parsedRows);
       setParsedRows([]);
       setParseErrors([]);
       onSuccess(count);
       onClose();
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Gagal mengimpor data siswa ke database.');
     } finally {
       setImporting(false);
     }
@@ -405,8 +424,14 @@ export function CsvUploadModal({ isOpen, onClose, onSuccess }: CsvUploadModalPro
           </label>
         </div>
 
-        {parseErrors.length > 0 && (
+        {(importError || parseErrors.length > 0) && (
           <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 space-y-1">
+            {importError && (
+              <div className="flex items-center gap-1.5 font-medium">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{importError}</span>
+              </div>
+            )}
             {parseErrors.map((err, i) => (
               <div key={i} className="flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -490,9 +515,10 @@ interface PaymentFormModalProps {
   isOpen: boolean;
   students: StudentRecord[];
   onClose: () => void;
+  onSuccess?: (msg: string) => void;
 }
 
-export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModalProps) {
+export function PaymentFormModal({ isOpen, students, onClose, onSuccess }: PaymentFormModalProps) {
   const monthKeys = getRecentMonthKeys(12);
   const initialStudent = students[0] || null;
   const initialMonth = getCurrentMonthKey();
@@ -506,6 +532,7 @@ export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModal
   const [paymentMethod, setPaymentMethod] = useState('Virtual Account Sekolah');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -537,6 +564,7 @@ export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModal
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent) return;
+    setError(null);
     setSaving(true);
     try {
       await createPaymentRecord({
@@ -549,7 +577,10 @@ export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModal
         paymentMethod,
         notes,
       });
+      onSuccess?.(`Transaksi ${paymentType} untuk ${selectedStudent.name} berhasil disimpan.`);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan transaksi pembayaran.');
     } finally {
       setSaving(false);
     }
@@ -570,6 +601,12 @@ export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModal
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div>
@@ -653,7 +690,7 @@ export function PaymentFormModal({ isOpen, students, onClose }: PaymentFormModal
                 required
                 min={0}
                 value={amount}
-                onChange={(e) => setAmount(Number(e.target.value))}
+                onChange={(e) => setAmount(Math.max(0, Number(e.target.value) || 0))}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
               />
             </div>
@@ -741,6 +778,7 @@ export function BulkBillModal({
   const [monthKey, setMonthKey] = useState(initialMonth);
   const [period, setPeriod] = useState(getDefaultPeriod('SPP Bulanan', initialMonth));
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -765,6 +803,7 @@ export function BulkBillModal({
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setCreating(true);
     try {
       const created = await generateBulkMonthlyBills({
@@ -776,6 +815,8 @@ export function BulkBillModal({
       });
       onSuccess(created);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menerbitkan tagihan massal.');
     } finally {
       setCreating(false);
     }
@@ -796,6 +837,12 @@ export function BulkBillModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleGenerate} className="mt-4 space-y-4">
           <div>
@@ -1175,7 +1222,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={baseSalary}
-                    onChange={(e) => setBaseSalary(Number(e.target.value))}
+                    onChange={(e) => setBaseSalary(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1185,7 +1232,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={positionAllowance}
-                    onChange={(e) => setPositionAllowance(Number(e.target.value))}
+                    onChange={(e) => setPositionAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1195,7 +1242,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={riceAllowance}
-                    onChange={(e) => setRiceAllowance(Number(e.target.value))}
+                    onChange={(e) => setRiceAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1205,7 +1252,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={overtimeAllowance}
-                    onChange={(e) => setOvertimeAllowance(Number(e.target.value))}
+                    onChange={(e) => setOvertimeAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1215,7 +1262,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={otherAllowance}
-                    onChange={(e) => setOtherAllowance(Number(e.target.value))}
+                    onChange={(e) => setOtherAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1235,7 +1282,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={bpjsHealthDeduction}
-                    onChange={(e) => setBpjsHealthDeduction(Number(e.target.value))}
+                    onChange={(e) => setBpjsHealthDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1247,7 +1294,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={bpjsEmploymentDeduction}
-                    onChange={(e) => setBpjsEmploymentDeduction(Number(e.target.value))}
+                    onChange={(e) => setBpjsEmploymentDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1257,7 +1304,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={socialFundDeduction}
-                    onChange={(e) => setSocialFundDeduction(Number(e.target.value))}
+                    onChange={(e) => setSocialFundDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1267,7 +1314,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={savingsDeduction}
-                    onChange={(e) => setSavingsDeduction(Number(e.target.value))}
+                    onChange={(e) => setSavingsDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1277,7 +1324,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={loanDeduction}
-                    onChange={(e) => setLoanDeduction(Number(e.target.value))}
+                    onChange={(e) => setLoanDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1287,7 +1334,7 @@ export function EmployeeFormModal({
                     type="number"
                     min={0}
                     value={otherDeduction}
-                    onChange={(e) => setOtherDeduction(Number(e.target.value))}
+                    onChange={(e) => setOtherDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1412,6 +1459,7 @@ export function PayrollFormModal({
   );
   const [notes, setNotes] = useState(initialPayrollNorm?.notes || '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -1461,6 +1509,7 @@ export function PayrollFormModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEmployee) return;
+    setError(null);
     setSaving(true);
     try {
       await createOrUpdatePayroll(
@@ -1487,6 +1536,8 @@ export function PayrollFormModal({
       );
       onSuccess?.(`Slip gaji ${selectedEmployee.name} (${period}) berhasil disimpan.`);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan slip gaji pegawai.');
     } finally {
       setSaving(false);
     }
@@ -1511,6 +1562,12 @@ export function PayrollFormModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1570,7 +1627,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={baseSalary}
-                    onChange={(e) => setBaseSalary(Number(e.target.value))}
+                    onChange={(e) => setBaseSalary(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1580,7 +1637,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={positionAllowance}
-                    onChange={(e) => setPositionAllowance(Number(e.target.value))}
+                    onChange={(e) => setPositionAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1590,7 +1647,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={riceAllowance}
-                    onChange={(e) => setRiceAllowance(Number(e.target.value))}
+                    onChange={(e) => setRiceAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1600,7 +1657,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={overtimeAllowance}
-                    onChange={(e) => setOvertimeAllowance(Number(e.target.value))}
+                    onChange={(e) => setOvertimeAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1610,7 +1667,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={otherAllowance}
-                    onChange={(e) => setOtherAllowance(Number(e.target.value))}
+                    onChange={(e) => setOtherAllowance(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1630,7 +1687,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={bpjsHealthDeduction}
-                    onChange={(e) => setBpjsHealthDeduction(Number(e.target.value))}
+                    onChange={(e) => setBpjsHealthDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1642,7 +1699,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={bpjsEmploymentDeduction}
-                    onChange={(e) => setBpjsEmploymentDeduction(Number(e.target.value))}
+                    onChange={(e) => setBpjsEmploymentDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1652,7 +1709,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={socialFundDeduction}
-                    onChange={(e) => setSocialFundDeduction(Number(e.target.value))}
+                    onChange={(e) => setSocialFundDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1662,7 +1719,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={savingsDeduction}
-                    onChange={(e) => setSavingsDeduction(Number(e.target.value))}
+                    onChange={(e) => setSavingsDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1672,7 +1729,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={loanDeduction}
-                    onChange={(e) => setLoanDeduction(Number(e.target.value))}
+                    onChange={(e) => setLoanDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1682,7 +1739,7 @@ export function PayrollFormModal({
                     type="number"
                     min={0}
                     value={otherDeduction}
-                    onChange={(e) => setOtherDeduction(Number(e.target.value))}
+                    onChange={(e) => setOtherDeduction(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1792,6 +1849,7 @@ export function PayrollExcelUploadModal({
   const [parsedRows, setParsedRows] = useState<ParsedExcelPayrollRow[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
+  const lastFileBufferRef = useRef<ArrayBuffer | null>(null);
 
   if (!isOpen) return null;
 
@@ -1802,18 +1860,31 @@ export function PayrollExcelUploadModal({
     employees.filter((e) => e.name.trim()).map((e) => e.name.trim().toLowerCase())
   );
 
+  const handleMonthChange = (nextMonth: string) => {
+    setSelectedMonth(nextMonth);
+    if (lastFileBufferRef.current) {
+      const res = parsePayrollExcelFile(lastFileBufferRef.current, nextMonth);
+      setParsedRows(res.rows);
+      setParseErrors(res.errors);
+      setSheetName(res.sheetName);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!canAccess) return;
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setFileName(file.name);
     try {
       const buffer = await file.arrayBuffer();
+      lastFileBufferRef.current = buffer;
       const res = parsePayrollExcelFile(buffer, selectedMonth);
       setParsedRows(res.rows);
       setParseErrors(res.errors);
       setSheetName(res.sheetName);
     } catch {
+      lastFileBufferRef.current = null;
       setParsedRows([]);
       setParseErrors(['Gagal membaca file Excel yang dipilih.']);
     }
@@ -1828,6 +1899,7 @@ export function PayrollExcelUploadModal({
         existingEmployees: employees,
         existingPayrolls,
       });
+      lastFileBufferRef.current = null;
       setParsedRows([]);
       setParseErrors([]);
       setFileName('');
@@ -1899,7 +1971,7 @@ export function PayrollExcelUploadModal({
                   </label>
                   <select
                     value={selectedMonth}
-                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    onChange={(e) => handleMonthChange(e.target.value)}
                     className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
                   >
                     {monthKeys.map((mk) => (
@@ -2051,6 +2123,271 @@ export function PayrollExcelUploadModal({
               {importing ? 'Mengimpor...' : `Impor ${parsedRows.length} Data Gaji`}
             </button>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type BulkDeleteScope = 'selected' | 'class' | 'all';
+
+interface BulkDeleteStudentsModalProps {
+  isOpen: boolean;
+  isSuperAdmin: boolean;
+  students: StudentRecord[];
+  selectedStudents: StudentRecord[];
+  payments: PaymentRecord[];
+  existingUserUids: Set<string>;
+  onClose: () => void;
+  onSuccess: (result: { deletedStudents: number; deletedPayments: number }) => void;
+}
+
+export function BulkDeleteStudentsModal({
+  isOpen,
+  isSuperAdmin,
+  students,
+  selectedStudents,
+  payments,
+  existingUserUids,
+  onClose,
+  onSuccess,
+}: BulkDeleteStudentsModalProps) {
+  const availableClasses = Array.from(
+    new Set(students.map((s) => s.className).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const [scope, setScope] = useState<BulkDeleteScope>(() =>
+    selectedStudents.length > 0 ? 'selected' : availableClasses.length > 0 ? 'class' : 'all'
+  );
+  const [targetClass, setTargetClass] = useState<string>(() => availableClasses[0] || '');
+  const [includePayments, setIncludePayments] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (!isOpen || !isSuperAdmin) return null;
+
+  const resolvedTargetClass = availableClasses.includes(targetClass)
+    ? targetClass
+    : availableClasses[0] || '';
+
+  const targetStudents =
+    scope === 'selected'
+      ? selectedStudents
+      : scope === 'class'
+      ? students.filter((s) => s.className === resolvedTargetClass)
+      : students;
+
+  const targetIds = new Set(targetStudents.map((s) => s.id));
+  const relatedPayments = payments.filter((p) => targetIds.has(p.studentId));
+  const linkedParentCount = targetStudents.filter((s) => Boolean(s.parentUid)).length;
+  const isConfirmed = confirmText.trim().toUpperCase() === 'HAPUS';
+
+  const handleBulkDelete = async () => {
+    if (!isSuperAdmin) {
+      setErrorMsg('Hanya Superadmin yang memiliki akses untuk menghapus data siswa secara masal.');
+      return;
+    }
+    if (targetStudents.length === 0) {
+      setErrorMsg('Tidak ada data siswa yang dipilih untuk dihapus.');
+      return;
+    }
+    if (!isConfirmed) {
+      setErrorMsg('Ketik kata HAPUS untuk mengonfirmasi penghapusan masal.');
+      return;
+    }
+
+    setDeleting(true);
+    setErrorMsg(null);
+    try {
+      const result = await deleteStudentsBatch({
+        students: targetStudents,
+        relatedPayments: includePayments ? relatedPayments : [],
+        existingUserUids,
+      });
+      onSuccess(result);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus data siswa secara masal.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 my-8">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div className="flex items-center gap-2">
+            <Trash2 className="w-4 h-4 text-red-700" />
+            <h3 className="text-base font-semibold text-slate-900">
+              Hapus Masal Data Siswa (Superadmin)
+            </h3>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs">
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-800 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
+            <p className="leading-relaxed">
+              Tindakan ini menghapus data siswa dari direktori sekolah secara permanen dan
+              melepaskan tautan akun Google orang tua yang terhubung.
+            </p>
+          </div>
+
+          <div>
+            <div className="font-medium text-slate-700 mb-2">Pilih Cakupan Penghapusan</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={selectedStudents.length === 0}
+                onClick={() => setScope('selected')}
+                className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-45 ${
+                  scope === 'selected'
+                    ? 'bg-red-50 border-red-600 text-red-900 font-semibold'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div>Siswa Terpilih</div>
+                <div className="text-[11px] opacity-80 mt-0.5">{selectedStudents.length} siswa</div>
+              </button>
+
+              <button
+                type="button"
+                disabled={availableClasses.length === 0}
+                onClick={() => setScope('class')}
+                className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-45 ${
+                  scope === 'class'
+                    ? 'bg-red-50 border-red-600 text-red-900 font-semibold'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div>Per Kelas</div>
+                <div className="text-[11px] opacity-80 mt-0.5">
+                  {availableClasses.length} kelas
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={students.length === 0}
+                onClick={() => setScope('all')}
+                className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-45 ${
+                  scope === 'all'
+                    ? 'bg-red-50 border-red-600 text-red-900 font-semibold'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div>Semua Siswa</div>
+                <div className="text-[11px] opacity-80 mt-0.5">{students.length} siswa</div>
+              </button>
+            </div>
+          </div>
+
+          {scope === 'class' && availableClasses.length > 0 && (
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Pilih Kelas</label>
+              <select
+                value={resolvedTargetClass}
+                onChange={(e) => setTargetClass(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+              >
+                {availableClasses.map((cls) => (
+                  <option key={cls} value={cls}>
+                    Kelas {cls} ({students.filter((s) => s.className === cls).length} siswa)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+            <div className="flex items-center justify-between font-semibold text-slate-900">
+              <span>Target Dihapus</span>
+              <span className="font-mono text-red-700">{targetStudents.length} siswa</span>
+            </div>
+            {linkedParentCount > 0 && (
+              <div className="text-[11px] text-slate-600">
+                • {linkedParentCount} akun orang tua terhubung akan direset tautannya.
+              </div>
+            )}
+            {targetStudents.length > 0 && (
+              <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200">
+                {targetStudents
+                  .slice(0, 5)
+                  .map((s) => `${s.name} (${s.nis})`)
+                  .join(', ')}
+                {targetStudents.length > 5 ? ` dan ${targetStudents.length - 5} lainnya` : ''}
+              </div>
+            )}
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50">
+            <input
+              type="checkbox"
+              checked={includePayments}
+              onChange={(e) => setIncludePayments(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-red-700 focus:ring-red-700"
+            />
+            <div>
+              <div className="font-medium text-slate-900">
+                Hapus juga tagihan &amp; riwayat pembayaran terkait ({relatedPayments.length} data)
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Biarkan tidak dicentang jika ingin tetap menyimpan arsip histori pembayaran.
+              </div>
+            </div>
+          </label>
+
+          <div>
+            <label
+              htmlFor="confirm-bulk-delete-students"
+              className="block font-medium text-slate-700 mb-1"
+            >
+              Ketik <span className="font-mono font-bold text-red-700">HAPUS</span> untuk konfirmasi
+            </label>
+            <input
+              id="confirm-bulk-delete-students"
+              type="text"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="Ketik HAPUS"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-red-600"
+            />
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 mt-6 pt-3 border-t border-slate-200">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={!isConfirmed || targetStudents.length === 0 || deleting}
+            onClick={handleBulkDelete}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {deleting ? 'Menghapus...' : `Hapus Masal (${targetStudents.length} Siswa)`}
+          </button>
         </div>
       </div>
     </div>

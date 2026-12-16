@@ -241,7 +241,8 @@ function splitCsvLine(line: string, delimiter: string): string[] {
 }
 
 export function parseStudentCsv(text: string): { rows: ParsedCsvStudent[]; errors: string[] } {
-  const lines = text
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const lines = cleanText
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .split('\n')
@@ -253,7 +254,19 @@ export function parseStudentCsv(text: string): { rows: ParsedCsvStudent[]; error
   }
 
   const headerLine = lines[0];
-  const delimiter = headerLine.includes(';') && !headerLine.includes(',') ? ';' : ',';
+  let semicolonCount = 0;
+  let commaCount = 0;
+  let inHeaderQuotes = false;
+  for (let i = 0; i < headerLine.length; i++) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      inHeaderQuotes = !inHeaderQuotes;
+    } else if (!inHeaderQuotes) {
+      if (ch === ';') semicolonCount++;
+      else if (ch === ',') commaCount++;
+    }
+  }
+  const delimiter = semicolonCount > commaCount ? ';' : ',';
   const headers = splitCsvLine(headerLine, delimiter).map((h) =>
     h.toLowerCase().replace(/[^a-z0-9]/g, '')
   );
@@ -296,9 +309,14 @@ export function parseStudentCsv(text: string): { rows: ParsedCsvStudent[]; error
 
     const generated = generateStudentVas(nis);
     const parseNominal = (idx: number, fallback: number): number => {
-      if (idx === -1 || !cols[idx]) return fallback;
-      const num = Number(cols[idx].replace(/\D/g, ''));
-      return Number.isFinite(num) && num > 0 ? num : fallback;
+      if (idx === -1) return fallback;
+      const raw = (cols[idx] || '').trim();
+      if (!raw) return fallback;
+      const withoutCents = raw.replace(/rp/gi, '').replace(/\s+/g, '').replace(/([.,]00)$/, '');
+      const digits = withoutCents.replace(/\D/g, '');
+      if (!digits) return fallback;
+      const num = Number(digits);
+      return Number.isFinite(num) && num >= 0 ? num : fallback;
     };
 
     rows.push({

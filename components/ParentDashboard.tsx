@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
 import {
   collection,
   limit,
@@ -25,7 +26,7 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
+import { db } from '@/lib/firebase';
 import { useAuth } from './AuthContext';
 import {
   PAYMENT_TYPES,
@@ -67,6 +68,8 @@ export function ParentDashboard() {
   const [confirmMethod, setConfirmMethod] = useState('Transfer Virtual Account');
   const [confirmNotes, setConfirmNotes] = useState('');
   const [submittingConfirm, setSubmittingConfirm] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // History filters
   const [historyTypeFilter, setHistoryTypeFilter] = useState<'Semua' | PaymentType>('Semua');
@@ -78,7 +81,10 @@ export function ParentDashboard() {
   const editParentName = draftParentName ?? userProfile?.name ?? '';
   const editParentWa = draftParentWa ?? userProfile?.waNumber ?? '';
   const [savingProfile, setSavingProfile] = useState(false);
-  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState<{
+    msg: string;
+    type: 'success' | 'error';
+  } | null>(null);
 
   const studentId = linkedStudent?.id || '';
 
@@ -103,7 +109,9 @@ export function ParentDashboard() {
         setLoadingPayments(false);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'payments');
+        console.error('Parent payments snapshot error:', err);
+        setLoadingPayments(false);
+        setActionError('Gagal memuat data tagihan siswa. Silakan muat ulang halaman.');
       }
     );
 
@@ -148,9 +156,19 @@ export function ParentDashboard() {
 
   const handleCopyVa = (va: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(va);
+      navigator.clipboard.writeText(va).catch(console.error);
       setCopiedVa(va);
       setTimeout(() => setCopiedVa(null), 2000);
+    }
+  };
+
+  const handleDownloadPdf = async (payment: PaymentRecord) => {
+    setActionError(null);
+    try {
+      await downloadReceiptPdf(payment, linkedStudent);
+    } catch (err) {
+      console.error('Receipt PDF error:', err);
+      setActionError(err instanceof Error ? err.message : 'Gagal mengunduh kwitansi PDF.');
     }
   };
 
@@ -158,6 +176,7 @@ export function ParentDashboard() {
     e.preventDefault();
     if (!confirmTarget) return;
     setSubmittingConfirm(true);
+    setConfirmError(null);
     try {
       await parentConfirmPayment({
         payment: confirmTarget,
@@ -166,6 +185,11 @@ export function ParentDashboard() {
       });
       setConfirmTarget(null);
       setConfirmNotes('');
+    } catch (err) {
+      console.error('Confirm payment error:', err);
+      setConfirmError(
+        err instanceof Error ? err.message : 'Gagal mengirim konfirmasi pembayaran.'
+      );
     } finally {
       setSubmittingConfirm(false);
     }
@@ -180,9 +204,15 @@ export function ParentDashboard() {
         parentName: editParentName,
         parentWa: editParentWa,
       });
-      setProfileNotice('Data kontak orang tua berhasil diperbarui dan tersinkronisasi.');
+      setProfileNotice({
+        msg: 'Data kontak orang tua berhasil diperbarui dan tersinkronisasi.',
+        type: 'success',
+      });
     } catch (err) {
-      setProfileNotice(err instanceof Error ? err.message : 'Gagal memperbarui profil.');
+      setProfileNotice({
+        msg: err instanceof Error ? err.message : 'Gagal memperbarui profil.',
+        type: 'error',
+      });
     } finally {
       setSavingProfile(false);
     }
@@ -224,9 +254,21 @@ export function ParentDashboard() {
     <div className="min-h-screen bg-[#F8FAFC] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-white border-r border-slate-200 shrink-0">
-        <div className="px-6 py-5 border-b border-slate-200">
-          <div className="text-lg font-bold tracking-tight text-slate-900">SIABOGO</div>
-          <div className="text-xs text-slate-500 mt-0.5">Portal Orang Tua Siswa</div>
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
+          <Image
+            src={SCHOOL_INFO.logoUrl}
+            alt={`Logo ${SCHOOL_INFO.schoolName}`}
+            width={36}
+            height={36}
+            referrerPolicy="no-referrer"
+            className="w-9 h-9 object-contain shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-base font-bold tracking-tight text-slate-900 leading-tight">
+              {SCHOOL_INFO.portalName}
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5 truncate">Portal Orang Tua Siswa</div>
+          </div>
         </div>
 
         <nav className="flex-1 p-4 space-y-1">
@@ -250,12 +292,19 @@ export function ParentDashboard() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 text-xs text-slate-600">
-          <div className="font-semibold text-slate-900 truncate">
-            {linkedStudent?.name || userProfile?.studentName}
+        <div className="p-4 border-t border-slate-200 text-xs text-slate-600 space-y-2">
+          <div>
+            <div className="font-semibold text-slate-900 truncate">
+              {linkedStudent?.name || userProfile?.studentName}
+            </div>
+            <div className="text-slate-500 mt-0.5 font-mono">
+              NIS {linkedStudent?.nis || '-'} · Kelas {linkedStudent?.className || '-'}
+            </div>
           </div>
-          <div className="text-slate-500 mt-0.5 font-mono">
-            NIS {linkedStudent?.nis || '-'} · Kelas {linkedStudent?.className || '-'}
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 space-y-0.5">
+            <div className="font-medium text-slate-700">{SCHOOL_INFO.schoolName}</div>
+            <div>{SCHOOL_INFO.address}</div>
+            <div className="font-mono">Telp. {SCHOOL_INFO.phone}</div>
           </div>
         </div>
       </aside>
@@ -268,8 +317,18 @@ export function ParentDashboard() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-64 bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-bold text-slate-900">SIABOGO</span>
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Image
+                  src={SCHOOL_INFO.logoUrl}
+                  alt={`Logo ${SCHOOL_INFO.schoolName}`}
+                  width={28}
+                  height={28}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 object-contain shrink-0"
+                />
+                <span className="font-bold text-slate-900 truncate">{SCHOOL_INFO.portalName}</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -340,6 +399,18 @@ export function ParentDashboard() {
         </header>
 
         <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-6">
+          {actionError && (
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-3 text-xs font-medium text-red-800">
+              <span className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {actionError}
+              </span>
+              <button type="button" onClick={() => setActionError(null)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* Student Identity Summary Banner */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -484,7 +555,10 @@ export function ParentDashboard() {
                               {bill.status === 'Belum Lunas' ? (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmTarget(bill)}
+                                  onClick={() => {
+                                    setConfirmError(null);
+                                    setConfirmTarget(bill);
+                                  }}
                                   className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap"
                                 >
                                   Konfirmasi Bayar
@@ -546,7 +620,7 @@ export function ParentDashboard() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => downloadReceiptPdf(p, linkedStudent)}
+                            onClick={() => void handleDownloadPdf(p)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -734,7 +808,7 @@ export function ParentDashboard() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => downloadReceiptPdf(p, linkedStudent)}
+                                onClick={() => void handleDownloadPdf(p)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                               >
                                 <Download className="w-3.5 h-3.5" />
@@ -762,8 +836,14 @@ export function ParentDashboard() {
               </p>
 
               {profileNotice && (
-                <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
-                  {profileNotice}
+                <div
+                  className={`mt-4 p-3 border rounded-lg text-xs ${
+                    profileNotice.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  {profileNotice.msg}
                 </div>
               )}
 
@@ -843,7 +923,10 @@ export function ParentDashboard() {
               </h3>
               <button
                 type="button"
-                onClick={() => setConfirmTarget(null)}
+                onClick={() => {
+                  setConfirmError(null);
+                  setConfirmTarget(null);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700"
               >
                 <X className="w-4 h-4" />
@@ -889,10 +972,19 @@ export function ParentDashboard() {
                 />
               </div>
 
+              {confirmError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {confirmError}
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmTarget(null)}
+                  onClick={() => {
+                    setConfirmError(null);
+                    setConfirmTarget(null);
+                  }}
                   className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
                 >
                   Batal

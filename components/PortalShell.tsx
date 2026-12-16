@@ -1,7 +1,9 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { MotionConfig, motion } from 'motion/react';
+import { SCHOOL_INFO } from '@/lib/types';
 import { useAuth } from './AuthContext';
 import { LandingPortal } from './LandingPortal';
 import { ParentRegistration } from './ParentRegistration';
@@ -28,8 +30,20 @@ export function PortalShell() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="text-lg font-bold tracking-tight text-slate-900">SIABOGO</div>
+        <div className="text-center space-y-2.5 flex flex-col items-center">
+          <Image
+            src={SCHOOL_INFO.logoUrl}
+            alt={`Logo ${SCHOOL_INFO.schoolName}`}
+            width={56}
+            height={56}
+            referrerPolicy="no-referrer"
+            priority
+            className="w-14 h-14 object-contain"
+          />
+          <div className="text-lg font-bold tracking-tight text-slate-900">
+            {SCHOOL_INFO.portalName}
+          </div>
+          <div className="text-xs font-medium text-slate-700">{SCHOOL_INFO.schoolName}</div>
           <div className="text-xs text-slate-500">Memuat sesi portal sekolah...</div>
         </div>
       </div>

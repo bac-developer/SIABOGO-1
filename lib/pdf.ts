@@ -2,6 +2,56 @@ import { jsPDF } from 'jspdf';
 import { PaymentRecord, PayrollRecord, SCHOOL_INFO, StudentRecord } from './types';
 import { formatDateId, formatRupiah, terbilangRupiah } from './format';
 
+let cachedLogoDataUrl: string | null | undefined;
+
+async function loadSchoolLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl !== undefined) return cachedLogoDataUrl;
+  if (typeof window === 'undefined') return null;
+  try {
+    const res = await fetch(SCHOOL_INFO.logoUrl);
+    if (!res.ok) {
+      cachedLogoDataUrl = null;
+      return null;
+    }
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    cachedLogoDataUrl = dataUrl;
+    return dataUrl;
+  } catch {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+}
+
+function drawSchoolLogoInPdf(
+  doc: jsPDF,
+  logoDataUrl: string | null,
+  x: number,
+  y: number,
+  size: number
+) {
+  if (logoDataUrl) {
+    try {
+      doc.addImage(logoDataUrl, 'PNG', x, y, size, size);
+      return;
+    } catch {
+      // Fallback below if PNG embedding fails
+    }
+  }
+  doc.setFillColor(21, 128, 61);
+  doc.roundedRect(x, y, size, size, 2, 2, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text('SBG', x + size / 2, y + size / 2 + 2.5, { align: 'center' });
+}
+
 function drawOfficialSchoolStamp(doc: jsPDF, cx: number, cy: number) {
   doc.saveGraphicsState();
   // Deep institutional ink stamp
@@ -22,7 +72,7 @@ function drawOfficialSchoolStamp(doc: jsPDF, cx: number, cy: number) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(5.8);
   doc.text('SD BOPKRI GONDOLAYU', cx, cy - 12.2, { align: 'center' });
-  doc.text('YOGYAKARTA', cx, cy + 14.3, { align: 'center' });
+  doc.text('JETIS · YOGYAKARTA', cx, cy + 14.3, { align: 'center' });
 
   doc.setFontSize(8.2);
   doc.text('LUNAS', cx, cy - 0.8, { align: 'center' });
@@ -33,7 +83,11 @@ function drawOfficialSchoolStamp(doc: jsPDF, cx: number, cy: number) {
   doc.restoreGraphicsState();
 }
 
-export function downloadReceiptPdf(payment: PaymentRecord, student?: StudentRecord | null): void {
+export async function downloadReceiptPdf(
+  payment: PaymentRecord,
+  student?: StudentRecord | null
+): Promise<void> {
+  const logoDataUrl = await loadSchoolLogoDataUrl();
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -55,13 +109,8 @@ export function downloadReceiptPdf(payment: PaymentRecord, student?: StudentReco
   doc.setFillColor(248, 250, 252);
   doc.rect(10.5, 10.5, pageWidth - 21, 24, 'F');
 
-  // Emblem shield mark on left
-  doc.setFillColor(21, 128, 61);
-  doc.roundedRect(margin, 13.5, 15, 15, 2, 2, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('SBG', margin + 7.5, 22.5, { align: 'center' });
+  // Official school logo on left
+  drawSchoolLogoInPdf(doc, logoDataUrl, margin, 13, 16);
 
   // School Name & Address
   doc.setTextColor(15, 23, 42);
@@ -70,7 +119,7 @@ export function downloadReceiptPdf(payment: PaymentRecord, student?: StudentReco
   doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 19, 18.5);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(7.6);
   doc.setTextColor(71, 85, 105);
   doc.text(`${SCHOOL_INFO.portalFullName} (${SCHOOL_INFO.portalName})`, margin + 19, 23.2);
   doc.text(`${SCHOOL_INFO.address} · Telp. ${SCHOOL_INFO.phone}`, margin + 19, 27.5);
@@ -183,7 +232,7 @@ export function downloadReceiptPdf(payment: PaymentRecord, student?: StudentReco
   doc.setFontSize(6.8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    'Dokumen ini diterbitkan secara elektronik oleh sistem SIABOGO SD BOPKRI Gondolayu Yogyakarta dan merupakan bukti pembayaran sah.',
+    `Dokumen ini diterbitkan secara elektronik oleh sistem ${SCHOOL_INFO.portalName} ${SCHOOL_INFO.schoolName} dan merupakan bukti pembayaran sah.`,
     pageWidth / 2,
     134.5,
     { align: 'center' }
@@ -193,7 +242,7 @@ export function downloadReceiptPdf(payment: PaymentRecord, student?: StudentReco
   doc.save(safeFilename);
 }
 
-export function downloadMonthlyReportPdf(params: {
+export async function downloadMonthlyReportPdf(params: {
   monthLabel: string;
   monthKey: string;
   payments: PaymentRecord[];
@@ -201,7 +250,8 @@ export function downloadMonthlyReportPdf(params: {
   totalCollected: number;
   totalPending: number;
   totalUnpaid: number;
-}): void {
+}): Promise<void> {
+  const logoDataUrl = await loadSchoolLogoDataUrl();
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -212,21 +262,16 @@ export function downloadMonthlyReportPdf(params: {
   const margin = 15;
 
   // Kop Sekolah
-  doc.setFillColor(21, 128, 61);
-  doc.rect(margin, 14, 12, 12, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('SBG', margin + 6, 21.2, { align: 'center' });
+  drawSchoolLogoInPdf(doc, logoDataUrl, margin, 13, 14);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 16, 19);
+  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 17, 18.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(71, 85, 105);
-  doc.text(`${SCHOOL_INFO.portalFullName} · ${SCHOOL_INFO.address}`, margin + 16, 24.5);
+  doc.text(`${SCHOOL_INFO.portalFullName} · ${SCHOOL_INFO.address} · Telp. ${SCHOOL_INFO.phone}`, margin + 17, 24);
 
   doc.setDrawColor(21, 128, 61);
   doc.setLineWidth(0.7);
@@ -338,7 +383,8 @@ export function downloadMonthlyReportPdf(params: {
   doc.save(`Laporan_Bulanan_SIABOGO_${params.monthKey}.pdf`);
 }
 
-export function downloadSalarySlipPdf(payroll: PayrollRecord): void {
+export async function downloadSalarySlipPdf(payroll: PayrollRecord): Promise<void> {
+  const logoDataUrl = await loadSchoolLogoDataUrl();
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -354,22 +400,17 @@ export function downloadSalarySlipPdf(payroll: PayrollRecord): void {
   doc.rect(10, 10, pageWidth - 20, 232);
 
   // Kop Sekolah
-  doc.setFillColor(21, 128, 61);
-  doc.rect(margin, 15, 13, 13, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('SBG', margin + 6.5, 22.8, { align: 'center' });
+  drawSchoolLogoInPdf(doc, logoDataUrl, margin, 14.5, 14);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 17, 20);
+  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 17, 19.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(7.6);
   doc.setTextColor(71, 85, 105);
-  doc.text(`${SCHOOL_INFO.portalFullName} (${SCHOOL_INFO.portalName})`, margin + 17, 24.5);
-  doc.text(`${SCHOOL_INFO.address} · Telp. ${SCHOOL_INFO.phone}`, margin + 17, 28.5);
+  doc.text(`${SCHOOL_INFO.portalFullName} (${SCHOOL_INFO.portalName})`, margin + 17, 24);
+  doc.text(`${SCHOOL_INFO.address} · Telp. ${SCHOOL_INFO.phone}`, margin + 17, 28);
 
   doc.setTextColor(21, 128, 61);
   doc.setFont('helvetica', 'bold');
@@ -505,14 +546,15 @@ export function downloadSalarySlipPdf(payroll: PayrollRecord): void {
   doc.save(`Slip_Gaji_${payroll.employeeName.replace(/[^a-zA-Z0-9]/g, '_')}_${payroll.monthKey}.pdf`);
 }
 
-export function downloadMonthlyPayrollReportPdf(params: {
+export async function downloadMonthlyPayrollReportPdf(params: {
   monthLabel: string;
   monthKey: string;
   payrolls: PayrollRecord[];
   totalGross: number;
   totalDeductions: number;
   totalNet: number;
-}): void {
+}): Promise<void> {
+  const logoDataUrl = await loadSchoolLogoDataUrl();
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -522,21 +564,20 @@ export function downloadMonthlyPayrollReportPdf(params: {
   const pageWidth = 210;
   const margin = 15;
 
-  doc.setFillColor(21, 128, 61);
-  doc.rect(margin, 14, 12, 12, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('SBG', margin + 6, 21.2, { align: 'center' });
+  drawSchoolLogoInPdf(doc, logoDataUrl, margin, 13, 14);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 16, 19);
+  doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 17, 18.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Rekapitulasi Penggajian GTK & Karyawan · ${SCHOOL_INFO.address}`, margin + 16, 24.5);
+  doc.text(
+    `Rekapitulasi Penggajian GTK & Karyawan · ${SCHOOL_INFO.address} · Telp. ${SCHOOL_INFO.phone}`,
+    margin + 17,
+    24
+  );
 
   doc.setDrawColor(21, 128, 61);
   doc.setLineWidth(0.7);

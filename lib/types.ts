@@ -48,10 +48,11 @@ export const VA_PREFIXES: Record<PaymentType, { code: string; bank: string; labe
 
 export const SCHOOL_INFO = {
   portalName: 'SIABOGO',
-  portalFullName: 'Sistem Informasi dan Administrasi Bopkri Gondolayu Yogyakarta',
-  schoolName: 'SD BOPKRI Gondolayu Yogyakarta',
-  address: 'Jl. Jend. Sudirman No. 89, Gondolayu, Yogyakarta 55223',
-  phone: '(0274) 513482',
+  portalFullName: 'Sistem Informasi, Administrasi dan Keuangan Sekolah',
+  schoolName: 'SD BOPKRI Gondolayu',
+  address: 'Jl. Jend. Sudirman No. 24, Gowongan, Jetis YK',
+  phone: '(0274) 523134',
+  logoUrl: '/logo-bogota.png',
   adminEmail: 'sdbopkri.gondolayu@gmail.com',
   superAdminEmails: [
     'sdbopkri.gondolayu@gmail.com',
