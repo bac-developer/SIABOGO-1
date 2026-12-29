@@ -2,17 +2,63 @@
 
 import React from 'react';
 import Image from 'next/image';
+import dynamic from 'next/dynamic';
 import { MotionConfig, motion } from 'motion/react';
 import { SCHOOL_INFO } from '@/lib/types';
 import { useAuth } from './AuthContext';
 import { LandingPortal } from './LandingPortal';
-import { ParentRegistration } from './ParentRegistration';
-import { ParentDashboard } from './ParentDashboard';
-import { AdminDashboard } from './AdminDashboard';
-import { PendingVerificationScreen } from './PendingVerificationScreen';
-import { StaffDashboard } from './StaffDashboard';
-import { TreasurerDashboard } from './TreasurerDashboard';
-import { CashierDashboard } from './CashierDashboard';
+
+function PortalLoadingFallback() {
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+      <div className="text-center space-y-2.5 flex flex-col items-center">
+        <Image
+          src={SCHOOL_INFO.logoUrl}
+          alt={`Logo ${SCHOOL_INFO.schoolName}`}
+          width={56}
+          height={56}
+          referrerPolicy="no-referrer"
+          priority
+          className="w-14 h-14 object-contain"
+        />
+        <div className="text-lg font-bold tracking-tight text-slate-900">
+          {SCHOOL_INFO.portalName}
+        </div>
+        <div className="text-xs font-medium text-slate-700">{SCHOOL_INFO.schoolName}</div>
+        <div className="text-xs text-slate-500">Memuat halaman portal...</div>
+      </div>
+    </div>
+  );
+}
+
+const ParentRegistration = dynamic(
+  () => import('./ParentRegistration').then((m) => m.ParentRegistration),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const ParentDashboard = dynamic(
+  () => import('./ParentDashboard').then((m) => m.ParentDashboard),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const AdminDashboard = dynamic(
+  () => import('./AdminDashboard').then((m) => m.AdminDashboard),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const PendingVerificationScreen = dynamic(
+  () => import('./PendingVerificationScreen').then((m) => m.PendingVerificationScreen),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const StaffDashboard = dynamic(
+  () => import('./StaffDashboard').then((m) => m.StaffDashboard),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const TreasurerDashboard = dynamic(
+  () => import('./TreasurerDashboard').then((m) => m.TreasurerDashboard),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
+const CashierDashboard = dynamic(
+  () => import('./CashierDashboard').then((m) => m.CashierDashboard),
+  { ssr: false, loading: () => <PortalLoadingFallback /> }
+);
 
 export function PortalShell() {
   const {
