@@ -189,6 +189,9 @@ export function AdminDashboard() {
   const [selectedSlip, setSelectedSlip] = useState<PayrollRecord | null>(null);
   const [generatingBulkPayroll, setGeneratingBulkPayroll] = useState(false);
   const [selectedEmpForUser, setSelectedEmpForUser] = useState<Record<string, string>>({});
+  const [selectedRoleForUser, setSelectedRoleForUser] = useState<
+    Record<string, 'staff' | 'principal' | 'cashier'>
+  >({});
   const [verifyingUid, setVerifyingUid] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
@@ -706,7 +709,11 @@ export function AdminDashboard() {
 
   const staffUsers = useMemo(() => {
     const list = userAccounts.filter(
-      (u) => u.role === 'staff' || u.role === 'principal' || u.role === 'treasurer'
+      (u) =>
+        u.role === 'staff' ||
+        u.role === 'principal' ||
+        u.role === 'treasurer' ||
+        u.role === 'cashier'
     );
     const order: Record<string, number> = { pending: 0, approved: 1, rejected: 2 };
     return list.sort(
@@ -759,6 +766,12 @@ export function AdminDashboard() {
   };
 
   const handleApproveStaff = async (targetUser: UserProfile) => {
+    const chosenRole: 'staff' | 'principal' | 'cashier' =
+      selectedRoleForUser[targetUser.uid] ||
+      (targetUser.role === 'principal' || targetUser.role === 'cashier'
+        ? targetUser.role
+        : 'staff');
+
     const chosenId =
       selectedEmpForUser[targetUser.uid] ||
       targetUser.employeeId ||
@@ -775,8 +788,8 @@ export function AdminDashboard() {
     try {
       // Auto-create employee profile if none matched yet so Admin can approve seamlessly
       if (!employee) {
-        const baseSalary = targetUser.role === 'principal' ? 5200000 : 3500000;
-        const positionAllowance = targetUser.role === 'principal' ? 1850000 : 550000;
+        const baseSalary = chosenRole === 'principal' ? 5200000 : 3500000;
+        const positionAllowance = chosenRole === 'principal' ? 1850000 : 550000;
         const riceAllowance = 250000;
         const overtimeAllowance = 0;
         const otherAllowance = 100000;
@@ -787,14 +800,24 @@ export function AdminDashboard() {
         const loanDeduction = 0;
         const otherDeduction = 0;
 
+        const defaultPosition =
+          chosenRole === 'principal'
+            ? 'Kepala Sekolah'
+            : chosenRole === 'cashier'
+            ? 'Staf TU / Kasir'
+            : 'Guru / Karyawan';
+        const defaultCategory =
+          chosenRole === 'principal'
+            ? 'Kepala Sekolah'
+            : chosenRole === 'cashier'
+            ? 'Tenaga Kependidikan'
+            : 'Tenaga Pendidik';
+
         const newEmpId = await createOrUpdateEmployee({
           nip: targetUser.nip || `GTK-${targetUser.uid.slice(0, 6).toUpperCase()}`,
           name: targetUser.name,
-          position:
-            targetUser.requestedPosition ||
-            (targetUser.role === 'principal' ? 'Kepala Sekolah' : 'Guru / Karyawan'),
-          category:
-            targetUser.role === 'principal' ? 'Kepala Sekolah' : 'Tenaga Pendidik',
+          position: targetUser.requestedPosition || defaultPosition,
+          category: defaultCategory,
           email: targetUser.email,
           waNumber: targetUser.waNumber,
           bankName: 'Bank BPD DIY',
@@ -816,11 +839,8 @@ export function AdminDashboard() {
           id: newEmpId,
           nip: targetUser.nip || `GTK-${targetUser.uid.slice(0, 6).toUpperCase()}`,
           name: targetUser.name,
-          position:
-            targetUser.requestedPosition ||
-            (targetUser.role === 'principal' ? 'Kepala Sekolah' : 'Guru / Karyawan'),
-          category:
-            targetUser.role === 'principal' ? 'Kepala Sekolah' : 'Tenaga Pendidik',
+          position: targetUser.requestedPosition || defaultPosition,
+          category: defaultCategory,
           email: targetUser.email,
           waNumber: targetUser.waNumber,
           bankName: 'Bank BPD DIY',
@@ -844,12 +864,53 @@ export function AdminDashboard() {
       await verifyStaffAccount({
         targetUser,
         status: 'approved',
+        role: chosenRole,
         employee,
       });
-      showToast(`Akun ${targetUser.name} berhasil diverifikasi dan dihubungkan ke ${employee.name}.`);
+      const roleLabel =
+        chosenRole === 'principal'
+          ? 'Kepala Sekolah'
+          : chosenRole === 'cashier'
+          ? 'TU / Kasir'
+          : 'Guru / Karyawan';
+      showToast(
+        `Akun ${targetUser.name} disetujui sebagai ${roleLabel} dan dihubungkan ke ${employee.name}.`
+      );
     } catch (err) {
       console.error('Approve staff error:', err);
       showToast(err instanceof Error ? err.message : 'Gagal menyetujui akun GTK.', 'error');
+    } finally {
+      setVerifyingUid(null);
+    }
+  };
+
+  const handleUpdateStaffRole = async (targetUser: UserProfile) => {
+    const nextRole: 'staff' | 'principal' | 'cashier' =
+      selectedRoleForUser[targetUser.uid] ||
+      (targetUser.role === 'principal' || targetUser.role === 'cashier'
+        ? targetUser.role
+        : 'staff');
+    const chosenId = selectedEmpForUser[targetUser.uid] || targetUser.employeeId || '';
+    const employee = chosenId ? employeeMap.get(chosenId) || null : null;
+
+    setVerifyingUid(targetUser.uid);
+    try {
+      await verifyStaffAccount({
+        targetUser,
+        status: 'approved',
+        role: nextRole,
+        employee: employee || undefined,
+      });
+      const roleLabel =
+        nextRole === 'principal'
+          ? 'Kepala Sekolah'
+          : nextRole === 'cashier'
+          ? 'TU / Kasir'
+          : 'Guru / Karyawan';
+      showToast(`Hak akses ${targetUser.name} diperbarui menjadi ${roleLabel}.`);
+    } catch (err) {
+      console.error('Update staff role error:', err);
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui peran akun.', 'error');
     } finally {
       setVerifyingUid(null);
     }
@@ -2667,7 +2728,12 @@ export function AdminDashboard() {
                         ? 'Kepala Sekolah'
                         : u.role === 'treasurer'
                         ? 'Bendahara & Guru'
+                        : u.role === 'cashier'
+                        ? 'TU / Kasir'
                         : 'Guru / Karyawan';
+                    const chosenRole: 'staff' | 'principal' | 'cashier' =
+                      selectedRoleForUser[u.uid] ||
+                      (u.role === 'principal' || u.role === 'cashier' ? u.role : 'staff');
 
                     return (
                       <div
@@ -2706,6 +2772,58 @@ export function AdminDashboard() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {u.role !== 'treasurer' && (
+                            <select
+                              aria-label={`Pilih peran untuk ${u.name}`}
+                              value={chosenRole}
+                              onChange={(e) =>
+                                setSelectedRoleForUser((prev) => ({
+                                  ...prev,
+                                  [u.uid]: e.target.value as 'staff' | 'principal' | 'cashier',
+                                }))
+                              }
+                              className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                            >
+                              <option value="staff">Guru / Karyawan</option>
+                              <option value="cashier">TU / Kasir (Ganda)</option>
+                              <option value="principal">Kepala Sekolah</option>
+                            </select>
+                          )}
+
+                          {u.verificationStatus === 'approved' && u.role !== 'treasurer' && (
+                            <>
+                              <select
+                                value={matchedEmp}
+                                onChange={(e) =>
+                                  setSelectedEmpForUser((prev) => ({
+                                    ...prev,
+                                    [u.uid]: e.target.value,
+                                  }))
+                                }
+                                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg max-w-[200px]"
+                              >
+                                <option value="">-- Pegawai Tertaut --</option>
+                                {employees.map((emp) => (
+                                  <option key={emp.id} value={emp.id}>
+                                    {emp.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={
+                                  verifyingUid === u.uid ||
+                                  (chosenRole === u.role &&
+                                    (selectedEmpForUser[u.uid] || u.employeeId) === u.employeeId)
+                                }
+                                onClick={() => handleUpdateStaffRole(u)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 rounded-lg whitespace-nowrap"
+                              >
+                                Simpan Peran
+                              </button>
+                            </>
+                          )}
+
                           {u.verificationStatus !== 'approved' && (
                             <>
                               <select

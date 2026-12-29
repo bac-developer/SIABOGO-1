@@ -11,12 +11,13 @@ import {
   ShieldCheck,
   UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { fetchStaffDirectory, fetchStudentDirectory } from '@/lib/firestoreService';
 import { SCHOOL_INFO, StaffDirectoryItem, StudentDirectoryItem } from '@/lib/types';
 
-type RegistrationTab = 'parent' | 'staff' | 'principal';
+type RegistrationTab = 'parent' | 'staff' | 'cashier' | 'principal';
 
 export function ParentRegistration() {
   const {
@@ -122,7 +123,12 @@ export function ParentRegistration() {
     setSelectedEmployeeId('');
     if (nextTab === 'principal') {
       setStaffPosition('Kepala Sekolah');
-    } else if (nextTab === 'staff' && staffPosition === 'Kepala Sekolah') {
+    } else if (nextTab === 'cashier') {
+      setStaffPosition('Staf TU / Kasir');
+    } else if (
+      nextTab === 'staff' &&
+      (staffPosition === 'Kepala Sekolah' || staffPosition === 'Staf TU / Kasir')
+    ) {
       setStaffPosition('');
     }
   };
@@ -192,7 +198,12 @@ export function ParentRegistration() {
     setSubmitting(true);
     try {
       await registerStaffAccount({
-        role: activeTab === 'principal' ? 'principal' : 'staff',
+        role:
+          activeTab === 'principal'
+            ? 'principal'
+            : activeTab === 'cashier'
+            ? 'cashier'
+            : 'staff',
         fullName: staffName,
         nip: staffNip,
         position: staffPosition,
@@ -272,7 +283,7 @@ export function ParentRegistration() {
           )}
 
           {/* Role Switcher Tabs */}
-          <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
               type="button"
               onClick={() => handleTabSwitch('parent')}
@@ -290,7 +301,7 @@ export function ParentRegistration() {
                     activeTab === 'parent' ? 'text-emerald-100' : 'text-slate-500'
                   }`}
                 >
-                  Akses langsung via NIS
+                  Akses via NIS
                 </div>
               </div>
             </button>
@@ -312,7 +323,29 @@ export function ParentRegistration() {
                     activeTab === 'staff' ? 'text-emerald-100' : 'text-slate-500'
                   }`}
                 >
-                  Perlu verifikasi admin
+                  Slip gaji pribadi
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleTabSwitch('cashier')}
+              className={`p-3 rounded-lg border text-left transition-colors flex items-center gap-2.5 ${
+                activeTab === 'cashier'
+                  ? 'bg-emerald-700 border-emerald-700 text-white'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              <div>
+                <div className="text-xs font-semibold">TU / Kasir</div>
+                <div
+                  className={`text-[11px] ${
+                    activeTab === 'cashier' ? 'text-emerald-100' : 'text-slate-500'
+                  }`}
+                >
+                  Slip &amp; akses kasir
                 </div>
               </div>
             </button>
@@ -334,7 +367,7 @@ export function ParentRegistration() {
                     activeTab === 'principal' ? 'text-emerald-100' : 'text-slate-500'
                   }`}
                 >
-                  Perlu verifikasi admin
+                  Verifikasi admin
                 </div>
               </div>
             </button>
@@ -459,15 +492,16 @@ export function ParentRegistration() {
             </>
           )}
 
-          {/* TAB: GURU / KARYAWAN & KEPALA SEKOLAH */}
-          {(activeTab === 'staff' || activeTab === 'principal') && (
+          {/* TAB: GURU / KARYAWAN, TU / KASIR & KEPALA SEKOLAH */}
+          {(activeTab === 'staff' || activeTab === 'cashier' || activeTab === 'principal') && (
             <form onSubmit={handleStaffSubmit} className="mt-6 space-y-5">
               <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2.5 text-xs text-amber-900">
                 <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold">Memerlukan Verifikasi Admin Tata Usaha:</span>{' '}
-                  Setelah Anda mengirim data kepegawaian, Admin akan memverifikasi identitas Anda
-                  sebelum akses Slip Gaji Digital dibuka.
+                  {activeTab === 'cashier'
+                    ? 'Setelah disetujui Admin, akun TU / Kasir dapat mengecek slip gaji pribadi, menginput pembayaran siswa, membuat slip gaji (Draft), serta menambah/mengedit nama guru pada penggajian.'
+                    : 'Setelah Anda mengirim data kepegawaian, Admin akan memverifikasi identitas Anda sebelum akses Slip Gaji Digital dibuka.'}
                 </div>
               </div>
 

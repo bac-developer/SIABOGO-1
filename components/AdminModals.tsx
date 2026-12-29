@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck, Trash2 } from 'lucide-react';
+import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import {
   EMPLOYEE_CATEGORIES,
   EmployeeCategory,
@@ -1389,6 +1389,7 @@ interface PayrollFormModalProps {
   isOpen: boolean;
   employees: EmployeeRecord[];
   editingPayroll: PayrollRecord | null;
+  isCashierMode?: boolean;
   onClose: () => void;
   onSuccess?: (msg: string) => void;
 }
@@ -1397,6 +1398,7 @@ export function PayrollFormModal({
   isOpen,
   employees,
   editingPayroll,
+  isCashierMode = false,
   onClose,
   onSuccess,
 }: PayrollFormModalProps) {
@@ -1411,7 +1413,22 @@ export function PayrollFormModal({
     ? normalizePayroll(editingPayroll as PayrollRecord & Record<string, unknown>)
     : null;
 
+  const [createNewTeacher, setCreateNewTeacher] = useState(
+    !editingPayroll && employees.length === 0
+  );
   const [employeeId, setEmployeeId] = useState(initialEmployee?.id || '');
+  const [slipEmployeeName, setSlipEmployeeName] = useState(
+    initialPayrollNorm?.employeeName || initialEmpNorm?.name || ''
+  );
+  const [slipNip, setSlipNip] = useState(initialPayrollNorm?.nip || initialEmpNorm?.nip || '');
+  const [slipPosition, setSlipPosition] = useState(
+    initialPayrollNorm?.position || initialEmpNorm?.position || 'Guru / Karyawan'
+  );
+  const [newTeacherCategory, setNewTeacherCategory] = useState<EmployeeCategory>('Tenaga Pendidik');
+  const [newTeacherBankName, setNewTeacherBankName] = useState('Bank BPD DIY');
+  const [newTeacherBankAccount, setNewTeacherBankAccount] = useState('');
+  const [syncEmployeeName, setSyncEmployeeName] = useState(false);
+
   const [monthKey, setMonthKey] = useState(initialMonth);
   const [period, setPeriod] = useState(
     initialPayrollNorm?.period || formatMonthLabel(initialMonth)
@@ -1487,6 +1504,9 @@ export function PayrollFormModal({
     const nextEmpRaw = employees.find((e) => e.id === nextId);
     if (nextEmpRaw && !editingPayroll) {
       const nextEmp = normalizeEmployee(nextEmpRaw as EmployeeRecord & Record<string, unknown>);
+      setSlipEmployeeName(nextEmp.name);
+      setSlipNip(nextEmp.nip);
+      setSlipPosition(nextEmp.position);
       setBaseSalary(nextEmp.baseSalary);
       setPositionAllowance(nextEmp.positionAllowance);
       setRiceAllowance(nextEmp.riceAllowance);
@@ -1501,21 +1521,118 @@ export function PayrollFormModal({
     }
   };
 
+  const handleToggleCreateNewTeacher = () => {
+    if (createNewTeacher) {
+      setCreateNewTeacher(false);
+      if (selectedEmployee) {
+        setSlipEmployeeName(selectedEmployee.name);
+        setSlipNip(selectedEmployee.nip);
+        setSlipPosition(selectedEmployee.position);
+      }
+    } else {
+      setCreateNewTeacher(true);
+      setSlipEmployeeName('');
+      setSlipNip('');
+      setSlipPosition('Guru Kelas');
+    }
+  };
+
   const handleMonthChange = (nextMonth: string) => {
     setMonthKey(nextMonth);
     setPeriod(formatMonthLabel(nextMonth));
   };
 
+  const effectiveStatus: PayrollStatus = isCashierMode
+    ? !editingPayroll
+      ? 'Draft'
+      : editingPayroll.status === 'Draft'
+      ? 'Draft'
+      : editingPayroll.status === 'Dibayarkan'
+      ? 'Dibayarkan'
+      : status === 'Dibayarkan'
+      ? 'Dibayarkan'
+      : 'Disetujui Bendahara'
+    : status;
+
+  const canSubmit = createNewTeacher
+    ? slipEmployeeName.trim().length > 0 && slipPosition.trim().length > 0
+    : Boolean(selectedEmployee) &&
+      slipEmployeeName.trim().length > 0 &&
+      slipPosition.trim().length > 0;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmployee) return;
+    if (!canSubmit) return;
     setError(null);
     setSaving(true);
     try {
+      const cleanName = slipEmployeeName.trim();
+      const cleanNip = slipNip.trim();
+      const cleanPosition = slipPosition.trim() || 'Guru / Karyawan';
+
+      let targetEmployee = selectedEmployee;
+
+      if (!editingPayroll && createNewTeacher) {
+        const newEmpId = await createOrUpdateEmployee({
+          nip: cleanNip,
+          name: cleanName,
+          position: cleanPosition,
+          category: newTeacherCategory,
+          email: '',
+          waNumber: '',
+          bankName: newTeacherBankName.trim() || 'Bank BPD DIY',
+          bankAccount: newTeacherBankAccount.trim(),
+          baseSalary,
+          positionAllowance,
+          riceAllowance,
+          overtimeAllowance,
+          otherAllowance,
+          bpjsHealthDeduction,
+          bpjsEmploymentDeduction,
+          socialFundDeduction,
+          savingsDeduction,
+          loanDeduction,
+          otherDeduction,
+          status: 'Aktif',
+        });
+        targetEmployee = {
+          id: newEmpId,
+          nip: cleanNip,
+          name: cleanName,
+          position: cleanPosition,
+          category: newTeacherCategory,
+          email: '',
+          waNumber: '',
+          bankName: newTeacherBankName.trim() || 'Bank BPD DIY',
+          bankAccount: newTeacherBankAccount.trim(),
+          userUid: '',
+          baseSalary,
+          positionAllowance,
+          riceAllowance,
+          overtimeAllowance,
+          otherAllowance,
+          bpjsHealthDeduction,
+          bpjsEmploymentDeduction,
+          socialFundDeduction,
+          savingsDeduction,
+          loanDeduction,
+          otherDeduction,
+          status: 'Aktif',
+        };
+      }
+
+      if (!targetEmployee) {
+        throw new Error('Silakan pilih pegawai atau tambahkan data guru baru.');
+      }
+
       await createOrUpdatePayroll(
         {
           id: editingPayroll?.id,
-          employee: selectedEmployee,
+          employee: targetEmployee,
+          employeeName: cleanName,
+          nip: cleanNip,
+          position: cleanPosition,
+          syncEmployeeName: Boolean(editingPayroll && syncEmployeeName),
           monthKey,
           period,
           baseSalary,
@@ -1529,12 +1646,16 @@ export function PayrollFormModal({
           savingsDeduction,
           loanDeduction,
           otherDeduction,
-          status,
+          status: effectiveStatus,
           notes,
         },
         editingPayroll || undefined
       );
-      onSuccess?.(`Slip gaji ${selectedEmployee.name} (${period}) berhasil disimpan.`);
+      onSuccess?.(
+        !editingPayroll && createNewTeacher
+          ? `Guru baru ${cleanName} ditambahkan dan slip gaji (${period}) berhasil dibuat.`
+          : `Slip gaji ${cleanName} (${period}) berhasil disimpan.`
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan slip gaji pegawai.');
@@ -1552,7 +1673,7 @@ export function PayrollFormModal({
       <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-6 my-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200">
           <h3 className="text-base font-semibold text-slate-900">
-            {editingPayroll ? 'Edit Slip Gaji Pegawai' : 'Buat Slip Gaji Pegawai'}
+            {editingPayroll ? 'Edit Slip Gaji & Nama Guru' : 'Buat Slip Gaji Pegawai'}
           </h3>
           <button
             type="button"
@@ -1570,48 +1691,178 @@ export function PayrollFormModal({
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Pegawai *</label>
-              <select
-                value={selectedEmployee?.id || ''}
-                onChange={(e) => handleEmployeeChange(e.target.value)}
-                disabled={Boolean(editingPayroll)}
-                required
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
-              >
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} · {emp.position}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    {createNewTeacher ? 'Mode Guru Baru' : 'Pilih Pegawai *'}
+                  </label>
+                  {!editingPayroll && employees.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleCreateNewTeacher}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-900"
+                    >
+                      <UserPlus className="w-3 h-3" />
+                      {createNewTeacher ? 'Pilih dari daftar' : '+ Guru Baru'}
+                    </button>
+                  )}
+                </div>
+                {createNewTeacher ? (
+                  <div className="px-3 py-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    Data guru baru otomatis ditambahkan ke Master GTK &amp; slip gaji.
+                  </div>
+                ) : (
+                  <select
+                    value={selectedEmployee?.id || ''}
+                    onChange={(e) => handleEmployeeChange(e.target.value)}
+                    disabled={Boolean(editingPayroll)}
+                    required
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} · {emp.position}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Bulan Gaji *</label>
+                <select
+                  value={monthKey}
+                  onChange={(e) => handleMonthChange(e.target.value)}
+                  disabled={Boolean(editingPayroll)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
+                >
+                  {monthKeys.map((mk) => (
+                    <option key={mk} value={mk}>
+                      {formatMonthLabel(mk)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Label Periode *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Bulan Gaji *</label>
-              <select
-                value={monthKey}
-                onChange={(e) => handleMonthChange(e.target.value)}
-                disabled={Boolean(editingPayroll)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg disabled:bg-slate-50"
-              >
-                {monthKeys.map((mk) => (
-                  <option key={mk} value={mk}>
-                    {formatMonthLabel(mk)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Label Periode *</label>
-              <input
-                type="text"
-                required
-                maxLength={60}
-                value={period}
-                onChange={(e) => setPeriod(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              />
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+              <div className="text-[11px] font-semibold text-slate-800">
+                Identitas Guru / Pegawai pada Slip Gaji
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Nama Guru / Pegawai *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={slipEmployeeName}
+                    onChange={(e) => setSlipEmployeeName(e.target.value)}
+                    placeholder="Contoh: Budi Santoso, S.Pd"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    NIP / NUPTK
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={slipNip}
+                    onChange={(e) => setSlipNip(e.target.value)}
+                    placeholder="Opsional"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Jabatan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={slipPosition}
+                    onChange={(e) => setSlipPosition(e.target.value)}
+                    placeholder="Guru Kelas / Tendik"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {createNewTeacher && !editingPayroll && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Kategori Pegawai
+                    </label>
+                    <select
+                      value={newTeacherCategory}
+                      onChange={(e) => setNewTeacherCategory(e.target.value as EmployeeCategory)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    >
+                      {EMPLOYEE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Nama Bank
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={newTeacherBankName}
+                      onChange={(e) => setNewTeacherBankName(e.target.value)}
+                      placeholder="Bank BPD DIY"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      No. Rekening
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={newTeacherBankAccount}
+                      onChange={(e) => setNewTeacherBankAccount(e.target.value)}
+                      placeholder="Opsional"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editingPayroll && (
+                <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncEmployeeName}
+                    onChange={(e) => setSyncEmployeeName(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                  />
+                  <span>Perbarui juga nama, NIP, dan jabatan ini pada Master Data Pegawai</span>
+                </label>
+              )}
             </div>
           </div>
 
@@ -1750,15 +2001,36 @@ export function PayrollFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Status Pencairan</label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as PayrollStatus)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="Draft">Draft (Menunggu Persetujuan Bendahara)</option>
-                <option value="Disetujui Bendahara">Disetujui Bendahara (Siap Terbit)</option>
-                <option value="Dibayarkan">Dibayarkan (Sudah Transfer &amp; Terbit Sah)</option>
-              </select>
+              {isCashierMode ? (
+                !editingPayroll || editingPayroll.status === 'Draft' ? (
+                  <div className="px-3 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg">
+                    Draft — menunggu persetujuan Bendahara sebelum dibayarkan
+                  </div>
+                ) : editingPayroll.status === 'Dibayarkan' ? (
+                  <div className="px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    Dibayarkan (Sudah Transfer &amp; Terbit Sah)
+                  </div>
+                ) : (
+                  <select
+                    value={effectiveStatus}
+                    onChange={(e) => setStatus(e.target.value as PayrollStatus)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="Disetujui Bendahara">Disetujui Bendahara (Siap Bayar)</option>
+                    <option value="Dibayarkan">Dibayarkan (Sudah Transfer &amp; Terbit Sah)</option>
+                  </select>
+                )
+              ) : (
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as PayrollStatus)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="Draft">Draft (Menunggu Persetujuan Bendahara)</option>
+                  <option value="Disetujui Bendahara">Disetujui Bendahara (Siap Terbit)</option>
+                  <option value="Dibayarkan">Dibayarkan (Sudah Transfer &amp; Terbit Sah)</option>
+                </select>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Catatan</label>
@@ -1773,7 +2045,7 @@ export function PayrollFormModal({
             </div>
           </div>
 
-          {selectedEmployee && (
+          {(selectedEmployee || createNewTeacher) && (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <span className="text-slate-600">Total Gaji Kotor:</span>
@@ -1806,7 +2078,7 @@ export function PayrollFormModal({
             </button>
             <button
               type="submit"
-              disabled={saving || !selectedEmployee}
+              disabled={saving || !canSubmit}
               className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg"
             >
               {saving ? 'Menyimpan...' : 'Simpan Slip Gaji'}
@@ -1822,6 +2094,7 @@ interface PayrollExcelUploadModalProps {
   isOpen: boolean;
   canAccess: boolean;
   isSuperAdmin: boolean;
+  isCashierMode?: boolean;
   defaultMonthKey: string;
   employees: EmployeeRecord[];
   existingPayrolls: PayrollRecord[];
@@ -1837,6 +2110,7 @@ export function PayrollExcelUploadModal({
   isOpen,
   canAccess,
   isSuperAdmin,
+  isCashierMode = false,
   defaultMonthKey,
   employees,
   existingPayrolls,
@@ -1899,6 +2173,7 @@ export function PayrollExcelUploadModal({
         rows: parsedRows,
         existingEmployees: employees,
         existingPayrolls,
+        forceDraftStatus: isCashierMode,
       });
       lastFileBufferRef.current = null;
       setParsedRows([]);
@@ -1934,12 +2209,19 @@ export function PayrollExcelUploadModal({
               </h3>
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
                 <ShieldCheck className="w-3 h-3" />
-                {isSuperAdmin ? 'Khusus Superadmin' : 'Khusus Admin Tata Usaha (TU)'}
+                {isSuperAdmin
+                  ? 'Khusus Superadmin'
+                  : isCashierMode
+                  ? 'TU / Kasir (Slip Baru: Draft)'
+                  : 'Khusus Admin Tata Usaha (TU)'}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Unggah file Excel (.xlsx / .xls / .csv) berisi 5 komponen penerimaan dan 6 komponen
-              potongan. Fitur ini dibatasi hanya untuk akun Tata Usaha (TU) dan Superadmin.
+              potongan.{' '}
+              {isCashierMode
+                ? 'Slip baru otomatis berstatus Draft menunggu persetujuan Bendahara.'
+                : 'Fitur ini dibatasi hanya untuk akun Tata Usaha (TU), Kasir, dan Superadmin.'}
             </p>
           </div>
           <button

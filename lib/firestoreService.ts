@@ -929,6 +929,10 @@ export async function createOrUpdatePayroll(
   params: {
     id?: string;
     employee: EmployeeRecord;
+    employeeName?: string;
+    nip?: string;
+    position?: string;
+    syncEmployeeName?: boolean;
     monthKey: string;
     period: string;
     baseSalary?: number;
@@ -948,6 +952,18 @@ export async function createOrUpdatePayroll(
   existingPayroll?: PayrollRecord
 ): Promise<string> {
   const emp = normalizeEmployee(params.employee as EmployeeRecord & Record<string, unknown>);
+  const resolvedName = clampString(
+    (params.employeeName ?? emp.name).trim() || emp.name,
+    MAX_LENGTHS.name
+  );
+  const resolvedNip = clampString(
+    (params.nip !== undefined ? params.nip : emp.nip).trim(),
+    MAX_LENGTHS.nip
+  );
+  const resolvedPosition = clampString(
+    (params.position ?? emp.position).trim() || emp.position,
+    MAX_LENGTHS.position
+  );
   const baseSalary = Math.max(0, Number(params.baseSalary ?? emp.baseSalary) || 0);
   const positionAllowance = Math.max(0, Number(params.positionAllowance ?? emp.positionAllowance) || 0);
   const riceAllowance = Math.max(0, Number(params.riceAllowance ?? emp.riceAllowance) || 0);
@@ -995,9 +1011,9 @@ export async function createOrUpdatePayroll(
 
   const payload = {
     employeeId: emp.id,
-    employeeName: clampString(emp.name, MAX_LENGTHS.name),
-    nip: clampString(emp.nip, MAX_LENGTHS.nip),
-    position: clampString(emp.position, MAX_LENGTHS.position),
+    employeeName: resolvedName,
+    nip: resolvedNip,
+    position: resolvedPosition,
     category: emp.category,
     monthKey: clampString(params.monthKey, MAX_LENGTHS.monthKey),
     period: clampString(params.period, MAX_LENGTHS.period),
@@ -1026,13 +1042,37 @@ export async function createOrUpdatePayroll(
 
   try {
     if (existingPayroll) {
-      await updateDoc(doc(db, 'payrolls', payrollId), {
-        ...payload,
-        functionalAllowance: deleteField(),
-        transportAllowance: deleteField(),
-        bonus: deleteField(),
-        bpjsDeduction: deleteField(),
-      });
+      if (params.syncEmployeeName) {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'payrolls', payrollId), {
+          ...payload,
+          functionalAllowance: deleteField(),
+          transportAllowance: deleteField(),
+          bonus: deleteField(),
+          bpjsDeduction: deleteField(),
+        });
+        batch.update(doc(db, 'employees', emp.id), {
+          name: resolvedName,
+          nip: resolvedNip,
+          position: resolvedPosition,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'staffDirectory', emp.id), {
+          name: resolvedName,
+          nip: resolvedNip,
+          position: resolvedPosition,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } else {
+        await updateDoc(doc(db, 'payrolls', payrollId), {
+          ...payload,
+          functionalAllowance: deleteField(),
+          transportAllowance: deleteField(),
+          bonus: deleteField(),
+          bpjsDeduction: deleteField(),
+        });
+      }
     } else {
       await setDoc(doc(db, 'payrolls', payrollId), {
         ...payload,
@@ -1156,6 +1196,7 @@ export async function importPayrollsBatch(params: {
   rows: ExcelPayrollImportItem[];
   existingEmployees: EmployeeRecord[];
   existingPayrolls: PayrollRecord[];
+  forceDraftStatus?: boolean;
 }): Promise<{
   importedCount: number;
   newEmployeesCount: number;
@@ -1305,10 +1346,15 @@ export async function importPayrollsBatch(params: {
 
     chunk.forEach(([payrollId, { row, emp }], localIdx) => {
       const existingSlip = existingPayrollMap.get(payrollId);
-      const isPaid = row.status === 'Dibayarkan';
+      const effectiveStatus: PayrollStatus = params.forceDraftStatus
+        ? existingSlip
+          ? existingSlip.status
+          : 'Draft'
+        : row.status;
+      const isPaid = effectiveStatus === 'Dibayarkan';
       const slipPayload = {
         employeeId: emp.id,
-        employeeName: clampString(emp.name, MAX_LENGTHS.name),
+        employeeName: clampString(row.employeeName || emp.name, MAX_LENGTHS.name),
         nip: clampString(row.nip || emp.nip, MAX_LENGTHS.nip),
         position: clampString(row.position || emp.position, MAX_LENGTHS.position),
         category: row.category || emp.category,
@@ -1333,7 +1379,7 @@ export async function importPayrollsBatch(params: {
         netSalary: Math.max(0, row.netSalary),
         bankName: clampString(row.bankName || emp.bankName, MAX_LENGTHS.bankName),
         bankAccount: clampString(row.bankAccount || emp.bankAccount, MAX_LENGTHS.bankAccount),
-        status: row.status,
+        status: effectiveStatus,
         paidAt: isPaid ? existingSlip?.paidAt || nowIso : '',
         notes: clampString(row.notes, MAX_LENGTHS.notes),
         updatedAt: serverTimestamp(),
@@ -1460,6 +1506,7 @@ export async function deletePayrollRecord(payrollId: string): Promise<void> {
 export async function verifyStaffAccount(params: {
   targetUser: UserProfile;
   status: VerificationStatus;
+  role?: 'staff' | 'principal' | 'cashier';
   employee?: EmployeeRecord | null;
 }): Promise<void> {
   const batch = writeBatch(db);
@@ -1468,6 +1515,7 @@ export async function verifyStaffAccount(params: {
   if (params.status === 'approved' && params.employee) {
     const emp = normalizeEmployee(params.employee as EmployeeRecord & Record<string, unknown>);
     batch.update(userRef, {
+      ...(params.role ? { role: params.role } : {}),
       verificationStatus: 'approved',
       employeeId: emp.id,
       requestedPosition: emp.position,
@@ -1500,6 +1548,7 @@ export async function verifyStaffAccount(params: {
     });
   } else {
     batch.update(userRef, {
+      ...(params.role ? { role: params.role } : {}),
       verificationStatus: params.status,
       updatedAt: serverTimestamp(),
     });

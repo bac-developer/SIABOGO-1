@@ -29,8 +29,8 @@ const ROLE_OPTIONS: Array<{
   },
   {
     id: 'staff',
-    title: 'Guru / Bendahara',
-    subtitle: 'Slip gaji pribadi, persetujuan slip & laporan Bendahara',
+    title: 'Guru / TU / Bendahara',
+    subtitle: 'Slip gaji pribadi, kasir & penggajian, serta persetujuan Bendahara',
     icon: <Briefcase className="w-4 h-4" />,
   },
   {

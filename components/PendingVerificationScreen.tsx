@@ -10,7 +10,11 @@ export function PendingVerificationScreen() {
   const { userProfile, firebaseUser, isRejectedVerification, signOutUser } = useAuth();
 
   const roleLabel =
-    userProfile?.role === 'principal' ? 'Kepala Sekolah' : 'Guru / Karyawan (GTK)';
+    userProfile?.role === 'principal'
+      ? 'Kepala Sekolah'
+      : userProfile?.role === 'cashier'
+      ? 'TU / Kasir (Tata Usaha)'
+      : 'Guru / Karyawan (GTK)';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">

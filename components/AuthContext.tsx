@@ -57,6 +57,7 @@ interface AuthContextValue {
   isAdmin: boolean;
   isSuperAdmin: boolean;
   isTreasurer: boolean;
+  isApprovedCashier: boolean;
   canUploadPayrollExcel: boolean;
   isApprovedStaffOrPrincipal: boolean;
   isPendingVerification: boolean;
@@ -71,7 +72,7 @@ interface AuthContextValue {
     parentWa: string;
   }) => Promise<void>;
   registerStaffAccount: (params: {
-    role: 'staff' | 'principal';
+    role: 'staff' | 'principal' | 'cashier';
     fullName: string;
     nip: string;
     position: string;
@@ -612,11 +613,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authReady, firebaseUser, linkedStudentId]);
 
-  // Real-time listener for linked employee when approved staff, principal, or treasurer
+  // Real-time listener for linked employee when approved staff, principal, treasurer, or cashier
   const linkedEmployeeId =
     (userProfile?.role === 'staff' ||
       userProfile?.role === 'principal' ||
-      userProfile?.role === 'treasurer') &&
+      userProfile?.role === 'treasurer' ||
+      userProfile?.role === 'cashier') &&
     userProfile.verificationStatus === 'approved' &&
     userProfile.employeeId
       ? userProfile.employeeId
@@ -806,7 +808,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       waNumber,
       selectedEmployeeId,
     }: {
-      role: 'staff' | 'principal';
+      role: 'staff' | 'principal' | 'cashier';
       fullName: string;
       nip: string;
       position: string;
@@ -820,7 +822,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const cleanName = clampString(fullName, MAX_LENGTHS.name);
       const cleanNip = clampString(nip, MAX_LENGTHS.nip);
       const cleanPosition = clampString(
-        position || (role === 'principal' ? 'Kepala Sekolah' : 'Guru / Karyawan'),
+        position ||
+          (role === 'principal'
+            ? 'Kepala Sekolah'
+            : role === 'cashier'
+            ? 'Staf TU / Kasir'
+            : 'Guru / Karyawan'),
         MAX_LENGTHS.position
       );
       const cleanWa = clampString(normalizeWaNumber(waNumber), MAX_LENGTHS.waNumber);
@@ -910,20 +917,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       )) ||
       (userProfile?.role === 'treasurer' && userProfile?.verificationStatus === 'approved'));
 
+  const isApprovedCashier =
+    authReady &&
+    Boolean(firebaseUser) &&
+    !isAdmin &&
+    !isTreasurer &&
+    userProfile?.role === 'cashier' &&
+    userProfile?.verificationStatus === 'approved';
+
   const canUploadPayrollExcel =
     Boolean(firebaseUser) &&
-    isAdmin &&
-    (isSuperAdmin || userProfile?.role === 'admin');
+    ((isAdmin && (isSuperAdmin || userProfile?.role === 'admin')) || isApprovedCashier);
 
-  const isStaffOrPrincipal =
-    userProfile?.role === 'staff' || userProfile?.role === 'principal';
+  const isStaffFamily =
+    userProfile?.role === 'staff' ||
+    userProfile?.role === 'principal' ||
+    userProfile?.role === 'cashier';
 
   const isPendingVerification =
     authReady &&
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
-    isStaffOrPrincipal &&
+    isStaffFamily &&
     userProfile?.verificationStatus === 'pending';
 
   const isRejectedVerification =
@@ -931,7 +947,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
-    isStaffOrPrincipal &&
+    isStaffFamily &&
     userProfile?.verificationStatus === 'rejected';
 
   const isApprovedStaffOrPrincipal =
@@ -939,7 +955,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
-    isStaffOrPrincipal &&
+    (userProfile?.role === 'staff' || userProfile?.role === 'principal') &&
     userProfile?.verificationStatus === 'approved';
 
   const needsRoleRegistration =
@@ -947,6 +963,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
+    !isApprovedCashier &&
     (!userProfile || (userProfile.role === 'parent' && !userProfile.studentId));
 
   return (
@@ -966,6 +983,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAdmin,
         isSuperAdmin,
         isTreasurer,
+        isApprovedCashier,
         canUploadPayrollExcel,
         isApprovedStaffOrPrincipal,
         isPendingVerification,

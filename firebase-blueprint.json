@@ -47,7 +47,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "parent", "staff", "principal", "treasurer"],
+          "enum": ["admin", "parent", "staff", "principal", "treasurer", "cashier"],
           "maxLength": 20
         },
         "verificationStatus": {

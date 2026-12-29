@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'parent' | 'staff' | 'principal' | 'treasurer';
+export type UserRole = 'admin' | 'parent' | 'staff' | 'principal' | 'treasurer' | 'cashier';
 
 export type VerificationStatus = 'pending' | 'approved' | 'rejected';
 
