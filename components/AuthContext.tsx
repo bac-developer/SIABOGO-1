@@ -190,6 +190,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         !isBootstrapped &&
         SCHOOL_INFO.treasurerEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
         user.emailVerified;
+      const isBootstrappedCashierUser =
+        !isBootstrapped &&
+        !isBootstrappedTreasurerUser &&
+        SCHOOL_INFO.cashierEmails.some((e) => e.toLowerCase() === normalizedEmail) &&
+        user.emailVerified;
+
+      const resolveCashierEmployeeInfo = async (
+        currentEmpId: string,
+        currentNip: string
+      ): Promise<{ employeeId: string; nip: string; position: string }> => {
+        if (currentEmpId) {
+          return {
+            employeeId: currentEmpId,
+            nip: currentNip,
+            position: 'Staf TU / Kasir',
+          };
+        }
+        try {
+          const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
+          const matched = empSnap.docs
+            .map((d) => ({
+              id: d.id,
+              ...(d.data() as {
+                email?: string;
+                nip?: string;
+                position?: string;
+              }),
+            }))
+            .find((e) => (e.email || '').toLowerCase() === normalizedEmail);
+          if (matched) {
+            return {
+              employeeId: matched.id,
+              nip: currentNip || matched.nip || '',
+              position: matched.position || 'Staf TU / Kasir',
+            };
+          }
+        } catch {
+          // Non-blocking: Admin can link employee record later in Verifikasi Akun
+        }
+        return {
+          employeeId: '',
+          nip: currentNip,
+          position: 'Staf TU / Kasir',
+        };
+      };
 
       const resolveTreasurerEmployeeInfo = async (
         currentEmpId: string,
@@ -257,6 +302,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const treasurerEmp = isBootstrappedTreasurerUser
           ? await resolveTreasurerEmployeeInfo(raw.employeeId || '', raw.nip || '')
           : null;
+        const cashierEmp = isBootstrappedCashierUser
+          ? await resolveCashierEmployeeInfo(raw.employeeId || '', raw.nip || '')
+          : null;
 
         const normalized: UserProfile = {
           uid: raw.uid || user.uid,
@@ -264,24 +312,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name:
             raw.name ||
             user.displayName ||
-            (isBootstrappedTreasurerUser ? SCHOOL_INFO.signatories.bendahara.name : ''),
+            (isBootstrappedTreasurerUser
+              ? SCHOOL_INFO.signatories.bendahara.name
+              : isBootstrappedCashierUser
+              ? 'Staf TU / Kasir'
+              : ''),
           role: isBootstrapped
             ? 'admin'
             : isBootstrappedTreasurerUser
             ? 'treasurer'
+            : isBootstrappedCashierUser
+            ? 'cashier'
             : raw.role || 'parent',
           verificationStatus:
-            isBootstrapped || isBootstrappedTreasurerUser
+            isBootstrapped || isBootstrappedTreasurerUser || isBootstrappedCashierUser
               ? 'approved'
               : raw.verificationStatus || 'approved',
           studentId:
-            isBootstrapped || isBootstrappedTreasurerUser ? '' : raw.studentId || '',
+            isBootstrapped || isBootstrappedTreasurerUser || isBootstrappedCashierUser
+              ? ''
+              : raw.studentId || '',
           studentName:
-            isBootstrapped || isBootstrappedTreasurerUser ? '' : raw.studentName || '',
+            isBootstrapped || isBootstrappedTreasurerUser || isBootstrappedCashierUser
+              ? ''
+              : raw.studentName || '',
           employeeId: isBootstrapped
             ? ''
             : isBootstrappedTreasurerUser
             ? treasurerEmp?.employeeId || raw.employeeId || ''
+            : isBootstrappedCashierUser
+            ? cashierEmp?.employeeId || raw.employeeId || ''
             : raw.employeeId || '',
           requestedPosition:
             raw.requestedPosition ||
@@ -291,10 +351,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 : 'Admin Tata Usaha'
               : isBootstrappedTreasurerUser
               ? treasurerEmp?.position || 'Bendahara & Guru'
+              : isBootstrappedCashierUser
+              ? cashierEmp?.position || 'Staf TU / Kasir'
               : ''),
           nip:
             raw.nip ||
-            (isBootstrappedTreasurerUser ? treasurerEmp?.nip || '19820415200802' : ''),
+            (isBootstrappedTreasurerUser
+              ? treasurerEmp?.nip || '19820415200802'
+              : isBootstrappedCashierUser
+              ? cashierEmp?.nip || ''
+              : ''),
           waNumber: raw.waNumber || '',
         };
         if (isBootstrapped) {
@@ -352,6 +418,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 normalized.name || SCHOOL_INFO.signatories.bendahara.name,
                 MAX_LENGTHS.name
               ),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else if (isBootstrappedCashierUser) {
+          if (
+            raw.role !== 'cashier' ||
+            raw.verificationStatus !== 'approved' ||
+            raw.studentId !== '' ||
+            raw.studentName !== '' ||
+            (!raw.employeeId && Boolean(normalized.employeeId))
+          ) {
+            await updateDoc(userRef, {
+              role: 'cashier',
+              verificationStatus: 'approved',
+              studentId: '',
+              studentName: '',
+              employeeId: normalized.employeeId,
+              requestedPosition: clampString(
+                normalized.requestedPosition || 'Staf TU / Kasir',
+                MAX_LENGTHS.position
+              ),
+              nip: clampString(normalized.nip, MAX_LENGTHS.nip),
+              name: clampString(normalized.name || 'Staf TU / Kasir', MAX_LENGTHS.name),
               updatedAt: serverTimestamp(),
             });
           }
@@ -425,6 +514,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
           setUserProfile(newTreasurerProfile);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        }
+      } else if (isBootstrappedCashierUser) {
+        const cashierEmp = await resolveCashierEmployeeInfo('', '');
+        const cashierName = clampString(
+          user.displayName || 'Staf TU / Kasir',
+          MAX_LENGTHS.name
+        );
+        const cashierEmail = clampString(user.email || '', MAX_LENGTHS.email).toLowerCase();
+        const newCashierProfile: UserProfile = {
+          uid: user.uid,
+          email: cashierEmail,
+          name: cashierName,
+          role: 'cashier',
+          verificationStatus: 'approved',
+          studentId: '',
+          studentName: '',
+          employeeId: cashierEmp.employeeId,
+          requestedPosition: clampString(cashierEmp.position, MAX_LENGTHS.position),
+          nip: clampString(cashierEmp.nip, MAX_LENGTHS.nip),
+          waNumber: '',
+        };
+        try {
+          await setDoc(userRef, {
+            ...newCashierProfile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setUserProfile(newCashierProfile);
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
         }
@@ -922,8 +1041,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
-    userProfile?.role === 'cashier' &&
-    userProfile?.verificationStatus === 'approved';
+    ((Boolean(firebaseUser?.emailVerified) &&
+      SCHOOL_INFO.cashierEmails.some(
+        (e) => e.toLowerCase() === (firebaseUser?.email || '').toLowerCase()
+      )) ||
+      (userProfile?.role === 'cashier' && userProfile?.verificationStatus === 'approved'));
 
   const canUploadPayrollExcel =
     Boolean(firebaseUser) &&
@@ -939,6 +1061,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
+    !isApprovedCashier &&
     isStaffFamily &&
     userProfile?.verificationStatus === 'pending';
 
@@ -947,6 +1070,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
+    !isApprovedCashier &&
     isStaffFamily &&
     userProfile?.verificationStatus === 'rejected';
 
@@ -955,6 +1079,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(firebaseUser) &&
     !isAdmin &&
     !isTreasurer &&
+    !isApprovedCashier &&
     (userProfile?.role === 'staff' || userProfile?.role === 'principal') &&
     userProfile?.verificationStatus === 'approved';
 

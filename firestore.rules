@@ -85,10 +85,18 @@ service cloud.firestore {
       );
     }
 
+    function isBootstrappedCashier() {
+      return isVerifiedEmail() && request.auth.token.email.lower() in [
+        'safira.naomi1@gmail.com'
+      ];
+    }
+
     function isCashier() {
-      return isVerifiedEmail() && userExists() &&
+      return isBootstrappedCashier() || (
+        isVerifiedEmail() && userExists() &&
         userData().role == 'cashier' &&
-        userData().verificationStatus == 'approved';
+        userData().verificationStatus == 'approved'
+      );
     }
 
     // Entity Validation Blueprints
@@ -397,6 +405,13 @@ service cloud.firestore {
             incoming().studentId == '' &&
             incoming().studentName == '' &&
             isBootstrappedTreasurer()
+          ) ||
+          (
+            incoming().role == 'cashier' &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().studentId == '' &&
+            incoming().studentName == '' &&
+            isBootstrappedCashier()
           )
         );
       allow update: if isValidId(uid) && isVerifiedEmail() && isValidUser(incoming()) &&
@@ -409,6 +424,15 @@ service cloud.firestore {
             isOwner(uid) &&
             isBootstrappedTreasurer() &&
             incoming().role == 'treasurer' &&
+            incoming().verificationStatus == 'approved' &&
+            incoming().studentId == '' &&
+            incoming().studentName == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'verificationStatus', 'studentId', 'studentName', 'employeeId', 'requestedPosition', 'nip', 'waNumber', 'name', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid) &&
+            isBootstrappedCashier() &&
+            incoming().role == 'cashier' &&
             incoming().verificationStatus == 'approved' &&
             incoming().studentId == '' &&
             incoming().studentName == '' &&

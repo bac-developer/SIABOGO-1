@@ -59,6 +59,7 @@ export const SCHOOL_INFO = {
     'bogotaacademiccenter@gmail.com',
   ] as readonly string[],
   treasurerEmails: ['eniutaminingsih83@guru.sd.belajar.id'] as readonly string[],
+  cashierEmails: ['safira.naomi1@gmail.com'] as readonly string[],
   signatories: {
     kasir: {
       role: 'Kasir',
