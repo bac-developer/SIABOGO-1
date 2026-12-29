@@ -363,7 +363,11 @@ export function CashierDashboard() {
   const handleMarkReminder = async (payment: PaymentRecord) => {
     try {
       await markReminderSent(payment.id);
-      showToast(`Waktu pengingat WhatsApp dicatat untuk ${payment.studentName}.`);
+      showToast(
+        payment.status === 'Lunas'
+          ? `Waktu kirim bukti WhatsApp dicatat untuk ${payment.studentName}.`
+          : `Waktu pengingat WhatsApp dicatat untuk ${payment.studentName}.`
+      );
     } catch {
       // Non-blocking
     }
@@ -796,14 +800,13 @@ export function CashierDashboard() {
                       <tbody className="divide-y divide-slate-200">
                         {filteredPayments.map((p) => {
                           const student = studentById.get(p.studentId);
-                          const waUrl = student?.parentWa
-                            ? buildWaLink(
-                                student.parentWa,
-                                p.status === 'Lunas'
-                                  ? buildWaReceiptMessage(p, student.parentName)
-                                  : buildWaReminderMessage(p, student.parentName)
-                              )
-                            : '';
+                          const parentWa = student?.parentWa || '';
+                          const waUrl = buildWaLink(
+                            parentWa,
+                            p.status === 'Lunas'
+                              ? buildWaReceiptMessage(p, student?.parentName)
+                              : buildWaReminderMessage(p, student?.parentName)
+                          );
                           return (
                             <tr key={p.id} className="hover:bg-slate-50/70">
                               <td className="py-2.5 px-3">
@@ -868,22 +871,21 @@ export function CashierDashboard() {
                                       </button>
                                     </>
                                   )}
-                                  {waUrl && (
-                                    <a
-                                      href={waUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={() => {
-                                        if (p.status !== 'Lunas') {
-                                          void handleMarkReminder(p);
-                                        }
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-emerald-800 border border-slate-300 rounded hover:bg-slate-100"
-                                    >
-                                      <MessageCircle className="w-3 h-3" />
-                                      WA
-                                    </a>
-                                  )}
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => void handleMarkReminder(p)}
+                                    title={
+                                      parentWa
+                                        ? `Kirim pesan WhatsApp ke ${parentWa}`
+                                        : 'Nomor WA belum terdaftar — klik untuk kirim via WhatsApp dan pilih kontak'
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded hover:bg-emerald-100 whitespace-nowrap"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    Kirim WA
+                                  </a>
                                 </div>
                               </td>
                             </tr>
