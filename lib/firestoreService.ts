@@ -1515,6 +1515,91 @@ export async function treasurerApprovePayrollsBatch(payrolls: PayrollRecord[]): 
   return approvedCount;
 }
 
+export async function treasurerUpdatePayroll(params: {
+  payroll: PayrollRecord;
+  employeeName: string;
+  nip: string;
+  position: string;
+  baseSalary: number;
+  positionAllowance: number;
+  riceAllowance: number;
+  overtimeAllowance: number;
+  otherAllowance: number;
+  bpjsHealthDeduction: number;
+  bpjsEmploymentDeduction: number;
+  socialFundDeduction: number;
+  savingsDeduction: number;
+  loanDeduction: number;
+  otherDeduction: number;
+  status: PayrollStatus;
+  notes: string;
+}): Promise<void> {
+  const cleanName = clampString(params.employeeName, MAX_LENGTHS.name) || params.payroll.employeeName;
+  const cleanNip = clampString(params.nip, MAX_LENGTHS.nip);
+  const cleanPosition = clampString(params.position, MAX_LENGTHS.position) || params.payroll.position;
+
+  const baseSalary = Math.max(0, Math.round(Number(params.baseSalary) || 0));
+  const positionAllowance = Math.max(0, Math.round(Number(params.positionAllowance) || 0));
+  const riceAllowance = Math.max(0, Math.round(Number(params.riceAllowance) || 0));
+  const overtimeAllowance = Math.max(0, Math.round(Number(params.overtimeAllowance) || 0));
+  const otherAllowance = Math.max(0, Math.round(Number(params.otherAllowance) || 0));
+  const grossSalary =
+    baseSalary + positionAllowance + riceAllowance + overtimeAllowance + otherAllowance;
+
+  const bpjsHealthDeduction = Math.max(0, Math.round(Number(params.bpjsHealthDeduction) || 0));
+  const bpjsEmploymentDeduction = Math.max(
+    0,
+    Math.round(Number(params.bpjsEmploymentDeduction) || 0)
+  );
+  const socialFundDeduction = Math.max(0, Math.round(Number(params.socialFundDeduction) || 0));
+  const savingsDeduction = Math.max(0, Math.round(Number(params.savingsDeduction) || 0));
+  const loanDeduction = Math.max(0, Math.round(Number(params.loanDeduction) || 0));
+  const otherDeduction = Math.max(0, Math.round(Number(params.otherDeduction) || 0));
+  const totalDeduction =
+    bpjsHealthDeduction +
+    bpjsEmploymentDeduction +
+    socialFundDeduction +
+    savingsDeduction +
+    loanDeduction +
+    otherDeduction;
+  const netSalary = Math.max(0, grossSalary - totalDeduction);
+
+  const isPaid = params.status === 'Dibayarkan';
+  const nowIso = new Date().toISOString();
+
+  try {
+    await updateDoc(doc(db, 'payrolls', params.payroll.id), {
+      employeeName: cleanName,
+      nip: cleanNip,
+      position: cleanPosition,
+      baseSalary,
+      positionAllowance,
+      riceAllowance,
+      overtimeAllowance,
+      otherAllowance,
+      grossSalary,
+      bpjsHealthDeduction,
+      bpjsEmploymentDeduction,
+      socialFundDeduction,
+      savingsDeduction,
+      loanDeduction,
+      otherDeduction,
+      totalDeduction,
+      netSalary,
+      status: params.status,
+      paidAt: isPaid ? params.payroll.paidAt || nowIso : '',
+      notes: clampString(params.notes, MAX_LENGTHS.notes),
+      updatedAt: serverTimestamp(),
+      functionalAllowance: deleteField(),
+      transportAllowance: deleteField(),
+      bonus: deleteField(),
+      bpjsDeduction: deleteField(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `payrolls/${params.payroll.id}`);
+  }
+}
+
 export async function deletePayrollRecord(payrollId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'payrolls', payrollId));

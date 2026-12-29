@@ -606,9 +606,13 @@ service cloud.firestore {
           isAdmin() ||
           (
             isTreasurer() &&
-            existing().status != 'Dibayarkan' &&
-            incoming().status in ['Draft', 'Disetujui Bendahara'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'employeeName', 'nip', 'position',
+              'baseSalary', 'positionAllowance', 'riceAllowance', 'overtimeAllowance', 'otherAllowance', 'grossSalary',
+              'bpjsHealthDeduction', 'bpjsEmploymentDeduction', 'socialFundDeduction', 'savingsDeduction', 'loanDeduction', 'otherDeduction', 'totalDeduction',
+              'netSalary', 'status', 'paidAt', 'notes', 'updatedAt',
+              'functionalAllowance', 'transportAllowance', 'bonus', 'bpjsDeduction'
+            ])
           ) ||
           (
             isCashier() && (
@@ -650,6 +654,12 @@ service cloud.firestore {
         (
           isAdmin() ||
           isCashier() ||
+          (
+            isTreasurer() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentMethod', 'receiptNumber', 'paidAt', 'notes', 'cashierName', 'updatedAt'
+            ])
+          ) ||
           (
             userExists() &&
             existing().studentId == userData().studentId &&

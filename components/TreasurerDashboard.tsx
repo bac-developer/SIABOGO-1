@@ -24,6 +24,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  Pencil,
   Receipt,
   RotateCcw,
   Search,
@@ -55,6 +56,7 @@ import {
   normalizePayroll,
 } from '@/lib/format';
 import {
+  adminUpdatePaymentStatus,
   treasurerApprovePayroll,
   treasurerApprovePayrollsBatch,
 } from '@/lib/firestoreService';
@@ -66,6 +68,7 @@ import {
 } from '@/lib/pdf';
 import { ReceiptModal } from './ReceiptModal';
 import { SalarySlipModal } from './SalarySlipModal';
+import { TreasurerPaymentEditModal, TreasurerPayrollEditModal } from './TreasurerModals';
 
 type TreasurerTab =
   | 'slip-pribadi'
@@ -103,7 +106,10 @@ export function TreasurerDashboard() {
   const [payMonthFilter, setPayMonthFilter] = useState<'Semua' | string>('Semua');
 
   const [selectedSlip, setSelectedSlip] = useState<PayrollRecord | null>(null);
+  const [editingPayroll, setEditingPayroll] = useState<PayrollRecord | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
+  const [editingPayment, setEditingPayment] = useState<PaymentRecord | null>(null);
+  const [verifyingPaymentId, setVerifyingPaymentId] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
 
@@ -326,6 +332,11 @@ export function TreasurerDashboard() {
     [payrolls]
   );
 
+  const totalPendingPayments = useMemo(
+    () => payments.filter((p) => p.status === 'Menunggu Verifikasi').length,
+    [payments]
+  );
+
   const overallStats = useMemo(() => {
     const paid = payments.filter((p) => p.status === 'Lunas');
     const pending = payments.filter((p) => p.status === 'Menunggu Verifikasi');
@@ -487,6 +498,29 @@ export function TreasurerDashboard() {
     }
   };
 
+  const handleQuickVerifyPayment = async (payment: PaymentRecord) => {
+    setVerifyingPaymentId(payment.id);
+    try {
+      await adminUpdatePaymentStatus({
+        payment,
+        status: 'Lunas',
+        paymentMethod: payment.paymentMethod || 'Virtual Account Sekolah',
+        notes: payment.notes,
+      });
+      showToast(
+        `Pembayaran ${payment.studentName} (${payment.period}) telah disetujui dan berstatus Lunas.`
+      );
+    } catch (err) {
+      console.error('Treasurer verify payment error:', err);
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memverifikasi pembayaran siswa.',
+        'error'
+      );
+    } finally {
+      setVerifyingPaymentId(null);
+    }
+  };
+
   const handleExportReportCsv = () => {
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const header =
@@ -598,6 +632,7 @@ export function TreasurerDashboard() {
           id: 'rincian-transaksi',
           label: 'Rincian Pembayaran Siswa',
           icon: <Receipt className="w-4 h-4" />,
+          badge: totalPendingPayments,
         },
       ],
     },
@@ -1004,6 +1039,14 @@ export function TreasurerDashboard() {
                                     {approvingId === pr.id ? 'Memproses...' : 'Batalkan'}
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPayroll(pr)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100/70 rounded-lg whitespace-nowrap"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Edit
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setSelectedSlip(pr)}
@@ -1422,12 +1465,13 @@ export function TreasurerDashboard() {
           {/* TAB 4 (BENDAHARA - READ ONLY): RINCIAN PEMBAYARAN SISWA */}
           {activeTab === 'rincian-transaksi' && (
             <div className="space-y-4">
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-2.5 text-xs text-slate-700">
-                <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg flex items-center gap-2.5 text-xs text-emerald-900">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
-                  <strong className="text-slate-900">Rincian Transaksi Siswa (Hanya Baca):</strong>{' '}
-                  Anda dapat menelusuri status pembayaran seluruh siswa dan melihat kwitansi PDF
-                  tanpa hak edit atau hapus data transaksi.
+                  <strong className="text-emerald-950">Persetujuan &amp; Edit Bendahara:</strong>{' '}
+                  Anda dapat memverifikasi pembayaran siswa yang menunggu persetujuan, mengubah
+                  status/metode/catatan pembayaran, dan mengunduh kwitansi PDF tanpa hak hapus data
+                  atau mengubah nominal tagihan.
                 </span>
               </div>
 
@@ -1527,32 +1571,53 @@ export function TreasurerDashboard() {
                             </td>
                             <td className="py-3 px-4">{renderPaymentStatusBadge(p.status)}</td>
                             <td className="py-3 px-4 text-right">
-                              {p.status === 'Lunas' ? (
-                                <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {p.status === 'Menunggu Verifikasi' && (
                                   <button
                                     type="button"
-                                    onClick={() => setReceiptPayment(p)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                                    disabled={verifyingPaymentId === p.id}
+                                    onClick={() => void handleQuickVerifyPayment(p)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg whitespace-nowrap"
                                   >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    Kwitansi
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    {verifyingPaymentId === p.id
+                                      ? 'Memproses...'
+                                      : 'Setujui Lunas'}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void runPdfDownload(() =>
-                                        downloadReceiptPdf(p, studentMap.get(p.studentId) || null)
-                                      )
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    PDF
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">Belum terbit</span>
-                              )}
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPayment(p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100/70 rounded-lg whitespace-nowrap"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Edit
+                                </button>
+                                {p.status === 'Lunas' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReceiptPayment(p)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      Kwitansi
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void runPdfDownload(() =>
+                                          downloadReceiptPdf(p, studentMap.get(p.studentId) || null)
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-medium text-emerald-800 bg-emerald-50 border border-emerald-700/30 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      PDF
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1727,6 +1792,22 @@ export function TreasurerDashboard() {
       </div>
 
       <SalarySlipModal payroll={selectedSlip} onClose={() => setSelectedSlip(null)} />
+      {editingPayroll && (
+        <TreasurerPayrollEditModal
+          key={editingPayroll.id}
+          payroll={editingPayroll}
+          onClose={() => setEditingPayroll(null)}
+          onSuccess={(msg) => showToast(msg)}
+        />
+      )}
+      {editingPayment && (
+        <TreasurerPaymentEditModal
+          key={editingPayment.id}
+          payment={editingPayment}
+          onClose={() => setEditingPayment(null)}
+          onSuccess={(msg) => showToast(msg)}
+        />
+      )}
       <ReceiptModal
         payment={receiptPayment}
         student={receiptPayment ? studentMap.get(receiptPayment.studentId) || null : null}
