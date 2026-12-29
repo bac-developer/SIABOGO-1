@@ -190,47 +190,36 @@ export async function downloadReceiptPdf(
   doc.setTextColor(21, 128, 61);
   doc.text('STATUS: LUNAS TERVERIFIKASI', margin + 84, y + 8.5);
 
-  // Official Stamp placed cleanly over Kasir/Bendahara area
-  drawOfficialSchoolStamp(doc, pageWidth - 52, y + 18);
+  // Official Stamp placed cleanly beside Kasir signature area
+  drawOfficialSchoolStamp(doc, pageWidth - 68, y + 18);
 
-  // Signatories Block (3 Officials)
+  // Signatory Block (Kasir Only)
   const sigY = 104;
-  const col1X = margin + 26;
-  const col2X = pageWidth / 2;
-  const col3X = pageWidth - margin - 26;
+  const col3X = pageWidth - margin - 28;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
 
-  doc.text('Mengetahui,', col1X, sigY - 4, { align: 'center' });
-  doc.text(SCHOOL_INFO.signatories.kepalaSekolah.role, col1X, sigY, { align: 'center' });
-
-  doc.text(SCHOOL_INFO.signatories.bendahara.role, col2X, sigY, { align: 'center' });
-
   doc.text(`Yogyakarta, ${formatDateId(payment.paidAt)}`, col3X, sigY - 4, { align: 'center' });
   doc.text(SCHOOL_INFO.signatories.kasir.role, col3X, sigY, { align: 'center' });
 
-  // Signature lines & names
+  // Signature line & cashier name
   const nameY = sigY + 21;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.setTextColor(15, 23, 42);
 
-  doc.text(SCHOOL_INFO.signatories.kepalaSekolah.name, col1X, nameY, { align: 'center' });
-  doc.text(SCHOOL_INFO.signatories.bendahara.name, col2X, nameY, { align: 'center' });
   doc.text(
     payment.cashierName?.trim() || SCHOOL_INFO.signatories.kasir.name,
     col3X,
     nameY,
-    { align: 'center', maxWidth: 52 }
+    { align: 'center', maxWidth: 58 }
   );
 
   doc.setDrawColor(148, 163, 184);
   doc.setLineWidth(0.25);
-  doc.line(col1X - 28, nameY - 3.5, col1X + 28, nameY - 3.5);
-  doc.line(col2X - 24, nameY - 3.5, col2X + 24, nameY - 3.5);
-  doc.line(col3X - 24, nameY - 3.5, col3X + 24, nameY - 3.5);
+  doc.line(col3X - 28, nameY - 3.5, col3X + 28, nameY - 3.5);
 
   // Footer note
   doc.setFont('helvetica', 'italic');

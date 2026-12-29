@@ -210,29 +210,9 @@ export function ReceiptModal({ payment, student, onClose }: ReceiptModalProps) {
                 </div>
               </div>
 
-              {/* 3 Official Signatories */}
-              <div className="mt-8 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-6 text-center text-xs">
-                <div>
-                  <p className="text-slate-500">Mengetahui,</p>
-                  <p className="font-medium text-slate-700 mt-0.5">
-                    {SCHOOL_INFO.signatories.kepalaSekolah.role}
-                  </p>
-                  <div className="h-12" />
-                  <p className="font-semibold text-slate-900 border-t border-slate-300 pt-1.5">
-                    {SCHOOL_INFO.signatories.kepalaSekolah.name}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-500">&nbsp;</p>
-                  <p className="font-medium text-slate-700 mt-0.5">
-                    {SCHOOL_INFO.signatories.bendahara.role}
-                  </p>
-                  <div className="h-12" />
-                  <p className="font-semibold text-slate-900 border-t border-slate-300 pt-1.5">
-                    {SCHOOL_INFO.signatories.bendahara.name}
-                  </p>
-                </div>
-                <div>
+              {/* Official Signatory (Kasir Only) */}
+              <div className="mt-8 pt-4 border-t border-slate-200 flex justify-end text-center text-xs">
+                <div className="w-full sm:w-64">
                   <p className="text-slate-500">Yogyakarta, {formatDateId(payment.paidAt)}</p>
                   <p className="font-medium text-slate-700 mt-0.5">
                     {SCHOOL_INFO.signatories.kasir.role}

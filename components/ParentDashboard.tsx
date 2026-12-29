@@ -726,8 +726,7 @@ export function ParentDashboard() {
                     Riwayat Pembayaran &amp; Kwitansi Digital Sah
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Semua kwitansi mencantumkan stempel resmi sekolah serta tanda tangan Kasir,
-                    Bendahara, dan Kepala Sekolah.
+                    Semua kwitansi mencantumkan stempel resmi sekolah serta tanda tangan Kasir.
                   </p>
                 </div>
 
