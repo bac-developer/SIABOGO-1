@@ -219,7 +219,12 @@ export async function downloadReceiptPdf(
 
   doc.text(SCHOOL_INFO.signatories.kepalaSekolah.name, col1X, nameY, { align: 'center' });
   doc.text(SCHOOL_INFO.signatories.bendahara.name, col2X, nameY, { align: 'center' });
-  doc.text(SCHOOL_INFO.signatories.kasir.name, col3X, nameY, { align: 'center' });
+  doc.text(
+    payment.cashierName?.trim() || SCHOOL_INFO.signatories.kasir.name,
+    col3X,
+    nameY,
+    { align: 'center', maxWidth: 52 }
+  );
 
   doc.setDrawColor(148, 163, 184);
   doc.setLineWidth(0.25);

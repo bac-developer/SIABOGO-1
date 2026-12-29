@@ -1400,6 +1400,8 @@ export function CashierDashboard() {
       <PaymentFormModal
         isOpen={paymentModalOpen}
         students={students}
+        employees={employees}
+        currentCashierName={linkedEmployee?.name || userProfile?.name || ''}
         onClose={() => setPaymentModalOpen(false)}
         onSuccess={(msg) => showToast(msg)}
       />

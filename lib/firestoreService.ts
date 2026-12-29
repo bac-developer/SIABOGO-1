@@ -309,6 +309,7 @@ export async function createPaymentRecord(params: {
   status: PaymentStatus;
   paymentMethod?: string;
   notes?: string;
+  cashierName?: string;
 }): Promise<string> {
   const paymentId = sanitizeId(
     `pay_${params.student.nis}_${params.paymentType.split(' ')[0].toLowerCase()}_${params.monthKey}_${Date.now().toString(36)}`
@@ -332,6 +333,7 @@ export async function createPaymentRecord(params: {
     paidAt: isPaid ? nowIso : '',
     notes: clampString(params.notes || '', MAX_LENGTHS.notes),
     lastReminderAt: '',
+    cashierName: clampString(params.cashierName || SCHOOL_INFO.signatories.kasir.name, MAX_LENGTHS.name),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };

@@ -220,6 +220,7 @@ export interface PaymentRecord {
   paidAt: string;
   notes: string;
   lastReminderAt: string;
+  cashierName?: string;
 }
 
 export interface SchoolSettingsRecord {

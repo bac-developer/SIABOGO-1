@@ -291,7 +291,7 @@ service cloud.firestore {
           'studentId', 'studentName', 'nis', 'className', 'paymentType',
           'period', 'monthKey', 'amount', 'virtualAccount', 'status',
           'paymentMethod', 'receiptNumber', 'paidAt', 'notes', 'lastReminderAt',
-          'createdAt', 'updatedAt'
+          'cashierName', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.studentId) &&
         data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 120 &&
@@ -308,6 +308,7 @@ service cloud.firestore {
         data.paidAt is string && data.paidAt.size() <= 40 &&
         data.notes is string && data.notes.size() <= 300 &&
         data.lastReminderAt is string && data.lastReminderAt.size() <= 40 &&
+        (!('cashierName' in data) || (data.cashierName is string && data.cashierName.size() <= 120)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }

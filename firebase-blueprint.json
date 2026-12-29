@@ -596,6 +596,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "cashierName": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

@@ -239,7 +239,7 @@ export function ReceiptModal({ payment, student, onClose }: ReceiptModalProps) {
                   </p>
                   <div className="h-12" />
                   <p className="font-semibold text-slate-900 border-t border-slate-300 pt-1.5">
-                    {SCHOOL_INFO.signatories.kasir.name}
+                    {payment.cashierName?.trim() || SCHOOL_INFO.signatories.kasir.name}
                   </p>
                 </div>
               </div>

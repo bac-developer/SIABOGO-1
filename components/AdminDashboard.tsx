@@ -2918,6 +2918,8 @@ export function AdminDashboard() {
         <PaymentFormModal
           isOpen={paymentModalOpen}
           students={students}
+          employees={employees}
+          cashierUsers={userAccounts}
           onClose={() => setPaymentModalOpen(false)}
           onSuccess={(msg) => showToast(msg)}
         />

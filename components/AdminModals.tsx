@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Download, Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import {
   EMPLOYEE_CATEGORIES,
@@ -12,7 +12,9 @@ import {
   PaymentType,
   PayrollRecord,
   PayrollStatus,
+  SCHOOL_INFO,
   StudentRecord,
+  UserProfile,
 } from '@/lib/types';
 import {
   formatMonthLabel,
@@ -514,14 +516,82 @@ function getNominalForStudent(student: StudentRecord | null, type: PaymentType):
 interface PaymentFormModalProps {
   isOpen: boolean;
   students: StudentRecord[];
+  employees?: EmployeeRecord[];
+  cashierUsers?: UserProfile[];
+  currentCashierName?: string;
   onClose: () => void;
   onSuccess?: (msg: string) => void;
 }
 
-export function PaymentFormModal({ isOpen, students, onClose, onSuccess }: PaymentFormModalProps) {
+const EMPTY_EMPLOYEES: EmployeeRecord[] = [];
+const EMPTY_USERS: UserProfile[] = [];
+const CASHIER_POSITION_REGEX = /kasir|tata\s*usaha|\btu\b|administrasi|bendahara/i;
+
+export function PaymentFormModal({
+  isOpen,
+  students,
+  employees = EMPTY_EMPLOYEES,
+  cashierUsers = EMPTY_USERS,
+  currentCashierName = '',
+  onClose,
+  onSuccess,
+}: PaymentFormModalProps) {
   const monthKeys = getRecentMonthKeys(12);
   const initialStudent = students[0] || null;
   const initialMonth = getCurrentMonthKey();
+
+  const cashierGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const primary: Array<{ name: string; label: string }> = [];
+    const others: Array<{ name: string; label: string }> = [];
+
+    const addOption = (
+      target: Array<{ name: string; label: string }>,
+      rawName: string,
+      label: string
+    ) => {
+      const name = (rawName || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      target.push({ name, label });
+    };
+
+    const trimmedCurrent = (currentCashierName || '').trim();
+    if (trimmedCurrent) {
+      addOption(primary, trimmedCurrent, `${trimmedCurrent} (Akun Anda)`);
+    }
+
+    const approvedCashiers = [...cashierUsers]
+      .filter((u) => u.role === 'cashier' && u.verificationStatus === 'approved')
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'id'));
+    for (const u of approvedCashiers) {
+      addOption(primary, u.name, `${u.name.trim()} (Akun TU / Kasir)`);
+    }
+
+    const activeEmployees = [...employees]
+      .filter((emp) => emp.status === 'Aktif')
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'id'));
+
+    for (const emp of activeEmployees) {
+      if (CASHIER_POSITION_REGEX.test(emp.position || '')) {
+        addOption(primary, emp.name, `${emp.name.trim()} — ${emp.position}`);
+      }
+    }
+
+    addOption(
+      primary,
+      SCHOOL_INFO.signatories.kasir.name,
+      `${SCHOOL_INFO.signatories.kasir.name} — ${SCHOOL_INFO.signatories.kasir.role}`
+    );
+
+    for (const emp of activeEmployees) {
+      addOption(others, emp.name, `${emp.name.trim()} — ${emp.position}`);
+    }
+
+    return { primary, others, all: [...primary, ...others] };
+  }, [cashierUsers, currentCashierName, employees]);
 
   const [studentId, setStudentId] = useState(initialStudent?.id || '');
   const [paymentType, setPaymentType] = useState<PaymentType>('SPP Bulanan');
@@ -531,12 +601,21 @@ export function PaymentFormModal({ isOpen, students, onClose, onSuccess }: Payme
   const [status, setStatus] = useState<PaymentStatus>('Lunas');
   const [paymentMethod, setPaymentMethod] = useState('Virtual Account Sekolah');
   const [notes, setNotes] = useState('');
+  const [cashierName, setCashierName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const selectedStudent = students.find((s) => s.id === studentId) || students[0] || null;
+  const trimmedCurrent = (currentCashierName || '').trim();
+  const defaultCashierName =
+    (trimmedCurrent && cashierGroups.all.some((o) => o.name === trimmedCurrent)
+      ? trimmedCurrent
+      : cashierGroups.primary[0]?.name) || SCHOOL_INFO.signatories.kasir.name;
+  const selectedCashierName = cashierGroups.all.some((o) => o.name === cashierName)
+    ? cashierName
+    : defaultCashierName;
 
   const handleStudentChange = (nextId: string) => {
     setStudentId(nextId);
@@ -576,6 +655,7 @@ export function PaymentFormModal({ isOpen, students, onClose, onSuccess }: Payme
         status,
         paymentMethod,
         notes,
+        cashierName: selectedCashierName,
       });
       onSuccess?.(`Transaksi ${paymentType} untuk ${selectedStudent.name} berhasil disimpan.`);
       onClose();
@@ -733,6 +813,40 @@ export function PaymentFormModal({ isOpen, students, onClose, onSuccess }: Payme
               placeholder="Opsional"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Kasir (Tercantum di Kwitansi) *
+            </label>
+            <select
+              value={selectedCashierName}
+              onChange={(e) => setCashierName(e.target.value)}
+              required
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+            >
+              {cashierGroups.primary.length > 0 && (
+                <optgroup label="Kasir / Staf TU Terdaftar">
+                  {cashierGroups.primary.map((opt) => (
+                    <option key={opt.name} value={opt.name}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {cashierGroups.others.length > 0 && (
+                <optgroup label="Pegawai Lainnya">
+                  {cashierGroups.others.map((opt) => (
+                    <option key={opt.name} value={opt.name}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Nama kasir yang dipilih akan tampil pada kwitansi pembayaran digital &amp; PDF.
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
