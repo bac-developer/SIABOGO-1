@@ -2266,14 +2266,25 @@ export function PayrollExcelUploadModal({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => downloadPayrollExcelTemplate(selectedMonth)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-800 bg-white border border-emerald-700/40 rounded-lg hover:bg-emerald-50 whitespace-nowrap self-start sm:self-end"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Unduh Template Excel (.xlsx)
-              </button>
+              <div className="flex flex-col items-start sm:items-end gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadPayrollExcelTemplate(selectedMonth, employees, {
+                      defaultStatus: 'Draft',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-800 bg-white border border-emerald-700/40 rounded-lg hover:bg-emerald-50 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh Template Excel (.xlsx)
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  {employees.length > 0
+                    ? `Otomatis memuat ${employees.length} pegawai (nama, jabatan & no. rekening)`
+                    : 'Belum ada data di Master Data Guru & Pegawai'}
+                </span>
+              </div>
             </div>
 
             <div className="mt-4">

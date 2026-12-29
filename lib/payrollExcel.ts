@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import {
   EMPLOYEE_CATEGORIES,
   EmployeeCategory,
+  EmployeeRecord,
   MAX_LENGTHS,
   PayrollStatus,
 } from './types';
@@ -423,10 +424,15 @@ export function parsePayrollExcelFile(
   return { rows, errors, sheetName };
 }
 
-export function downloadPayrollExcelTemplate(defaultMonthKey: string): void {
+export function downloadPayrollExcelTemplate(
+  defaultMonthKey: string,
+  employees: EmployeeRecord[] = [],
+  options?: { defaultStatus?: PayrollStatus }
+): void {
   const monthKey = /^\d{4}-\d{2}$/.test(defaultMonthKey)
     ? defaultMonthKey
     : getCurrentMonthKey();
+  const defaultStatus: PayrollStatus = options?.defaultStatus || 'Draft';
 
   const headers = [
     'NIP / NUPTK',
@@ -451,77 +457,84 @@ export function downloadPayrollExcelTemplate(defaultMonthKey: string): void {
     'Catatan',
   ];
 
-  const sampleRows = [
-    [
-      '19780101200501',
-      'Fransiscus Xaverius Suhari Irawan, S.E',
-      'Kepala Sekolah',
-      'Kepala Sekolah',
-      monthKey,
-      'Dibayarkan',
-      'Bank BPD DIY',
-      '001221004512',
-      5200000,
-      1850000,
-      300000,
-      0,
-      350000,
-      120000,
-      110000,
-      50000,
-      200000,
-      0,
-      0,
-      'Transfer payroll bulanan',
-    ],
-    [
-      '19820415200802',
-      'Eni Utaminingsih, S.Pd',
-      'Tenaga Pendidik',
-      'Bendahara & Guru Wali Kelas',
-      monthKey,
-      'Dibayarkan',
-      'Bank BPD DIY',
-      '001221007823',
-      4100000,
-      950000,
-      250000,
-      200000,
-      150000,
-      95000,
-      80000,
-      40000,
-      150000,
-      0,
-      0,
-      '',
-    ],
-    [
-      '19900622201403',
-      'Nastiti Ken Utami',
-      'Tenaga Kependidikan',
-      'Kasir & Administrasi Keuangan',
-      monthKey,
-      'Draft',
-      'BRI',
-      '024501019881',
-      3250000,
-      600000,
-      250000,
-      150000,
-      100000,
-      75000,
-      65000,
-      30000,
-      100000,
-      0,
-      0,
-      '',
-    ],
-  ];
+  const sortedEmployees = [...employees].sort((a, b) =>
+    (a.name || '').localeCompare(b.name || '', 'id')
+  );
+
+  const dataRows: (string | number)[][] =
+    sortedEmployees.length > 0
+      ? sortedEmployees.map((emp) => [
+          String(emp.nip || ''),
+          String(emp.name || ''),
+          emp.category || 'Tenaga Pendidik',
+          String(emp.position || ''),
+          monthKey,
+          defaultStatus,
+          String(emp.bankName || ''),
+          String(emp.bankAccount || ''),
+          Math.max(0, Math.round(Number(emp.baseSalary) || 0)),
+          Math.max(0, Math.round(Number(emp.positionAllowance) || 0)),
+          Math.max(0, Math.round(Number(emp.riceAllowance) || 0)),
+          Math.max(0, Math.round(Number(emp.overtimeAllowance) || 0)),
+          Math.max(0, Math.round(Number(emp.otherAllowance) || 0)),
+          Math.max(0, Math.round(Number(emp.bpjsHealthDeduction) || 0)),
+          Math.max(0, Math.round(Number(emp.bpjsEmploymentDeduction) || 0)),
+          Math.max(0, Math.round(Number(emp.socialFundDeduction) || 0)),
+          Math.max(0, Math.round(Number(emp.savingsDeduction) || 0)),
+          Math.max(0, Math.round(Number(emp.loanDeduction) || 0)),
+          Math.max(0, Math.round(Number(emp.otherDeduction) || 0)),
+          '',
+        ])
+      : [
+          [
+            '',
+            'Contoh Nama Pegawai',
+            'Tenaga Pendidik',
+            'Guru Kelas',
+            monthKey,
+            defaultStatus,
+            'Bank BPD DIY',
+            '001221000000',
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            'Belum ada data di Master Data Guru & Pegawai — silakan isi sesuai kebutuhan',
+          ],
+        ];
 
   const wb = XLSX.utils.book_new();
-  const wsData = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  const wsData = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+
+  // Preserve leading zeros for text identifier columns (NIP, Bulan, No. Rekening)
+  // and format nominal salary columns as plain grouped integers.
+  const textColIndices = [0, 4, 7];
+  const numberColIndices = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+  for (let r = 1; r <= dataRows.length; r++) {
+    for (const c of textColIndices) {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      const cell = wsData[ref];
+      if (cell) {
+        cell.t = 's';
+        cell.z = '@';
+      }
+    }
+    for (const c of numberColIndices) {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      const cell = wsData[ref];
+      if (cell && cell.t === 'n') {
+        cell.z = '#,##0';
+      }
+    }
+  }
+
   wsData['!cols'] = [
     { wch: 18 },
     { wch: 36 },
@@ -529,8 +542,8 @@ export function downloadPayrollExcelTemplate(defaultMonthKey: string): void {
     { wch: 28 },
     { wch: 16 },
     { wch: 14 },
-    { wch: 16 },
     { wch: 18 },
+    { wch: 20 },
     { wch: 15 },
     { wch: 18 },
     { wch: 16 },
@@ -542,25 +555,33 @@ export function downloadPayrollExcelTemplate(defaultMonthKey: string): void {
     { wch: 18 },
     { wch: 16 },
     { wch: 18 },
-    { wch: 26 },
+    { wch: 28 },
   ];
   XLSX.utils.book_append_sheet(wb, wsData, 'Data Penggajian');
 
   const guideRows = [
-    ['PANDUAN PENGISIAN EXCEL PENGGAJIAN SIABOGO (KHUSUS TU & SUPERADMIN)'],
+    ['PANDUAN PENGISIAN EXCEL PENGGAJIAN SIABOGO'],
+    [''],
+    [
+      'Sumber Data Otomatis',
+      sortedEmployees.length > 0
+        ? `Daftar ${sortedEmployees.length} pegawai (Nama Pegawai, Jabatan, Nama Bank, No. Rekening, NIP/NUPTK, Kategori, dan komponen gaji tetap) telah terisi otomatis dari Master Data Guru & Pegawai SIABOGO.`
+        : 'Master Data Guru & Pegawai belum berisi data. Silakan isi baris contoh atau tambahkan pegawai terlebih dahulu.',
+    ],
     [''],
     ['Kolom', 'Keterangan'],
-    ['NIP / NUPTK', 'Nomor induk pegawai (digunakan untuk mencocokkan profil pegawai secara otomatis)'],
+    ['NIP / NUPTK', 'Nomor induk pegawai (format Teks agar angka 0 di depan tidak hilang). Digunakan untuk mencocokkan profil pegawai secara otomatis.'],
     ['Nama Pegawai', 'Wajib diisi. Bila belum terdaftar di Master Pegawai, sistem otomatis membuat profil baru.'],
     ['Kategori', 'Isi salah satu: Tenaga Pendidik | Tenaga Kependidikan | Kepala Sekolah'],
-    ['Jabatan', 'Contoh: Guru Kelas 4A, Staf Tata Usaha, Kepala Sekolah'],
+    ['Jabatan', 'Otomatis terisi dari Master Data Guru & Pegawai. Contoh: Guru Kelas 4A, Staf Tata Usaha, Kepala Sekolah.'],
     ['Bulan (YYYY-MM)', `Format tahun-bulan, contoh: ${monthKey}. Jika kosong akan mengikuti bulan default di modal.`],
-    ['Status', 'Isi: Draft, Disetujui Bendahara, atau Dibayarkan'],
-    ['Komponen Penerimaan', 'Gaji Pokok, Tunjangan Jabatan, Tunjangan Beras, Tunjangan Jam Tambahan, Tunjangan Lainnya (angka rupiah tanpa titik/Rp lebih disarankan)'],
-    ['Komponen Pengurang', 'Potongan BPJS Kesehatan, BPJS Ketenagakerjaan, Dana Sosial, Tabungan, Kasbon, Potongan Lainnya'],
+    ['Status', 'Isi: Draft, Disetujui Bendahara, atau Dibayarkan (khusus akun TU / Kasir, slip baru otomatis disimpan sebagai Draft).'],
+    ['Nama Bank & No. Rekening', 'Otomatis terisi dari Master Data Guru & Pegawai (format Teks agar angka 0 di depan tetap utuh).'],
+    ['Komponen Penerimaan', 'Gaji Pokok, Tunjangan Jabatan, Tunjangan Beras, Tunjangan Jam Tambahan, Tunjangan Lainnya (angka rupiah tanpa Rp lebih disarankan).'],
+    ['Komponen Pengurang', 'Potongan BPJS Kesehatan, BPJS Ketenagakerjaan, Dana Sosial, Tabungan, Kasbon, Potongan Lainnya.'],
   ];
   const wsGuide = XLSX.utils.aoa_to_sheet(guideRows);
-  wsGuide['!cols'] = [{ wch: 28 }, { wch: 80 }];
+  wsGuide['!cols'] = [{ wch: 28 }, { wch: 90 }];
   XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan Pengisian');
 
   XLSX.writeFile(wb, `Template_Penggajian_SIABOGO_${monthKey}.xlsx`);
