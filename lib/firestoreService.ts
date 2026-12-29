@@ -363,7 +363,8 @@ export async function generateBulkMonthlyBills(params: {
   if (targets.length === 0) return 0;
 
   let createdCount = 0;
-  const chunkSize = 200;
+  // Firestore Security Rules cap total exists()/get() calls at 20 per batch write.
+  const chunkSize = 10;
 
   for (let i = 0; i < targets.length; i += chunkSize) {
     const chunk = targets.slice(i, i + chunkSize);
@@ -1104,67 +1105,75 @@ export async function generateBulkMonthlyPayrolls(params: {
   );
   if (targets.length === 0) return 0;
 
-  const batch = writeBatch(db);
+  // Firestore Security Rules cap total exists()/get() calls at 20 per batch write.
+  const batchSize = 10;
   let count = 0;
+  const limitedTargets = targets.slice(0, 200);
 
-  for (const rawEmp of targets.slice(0, 200)) {
-    const emp = normalizeEmployee(rawEmp as EmployeeRecord & Record<string, unknown>);
-    const grossSalary =
-      emp.baseSalary +
-      emp.positionAllowance +
-      emp.riceAllowance +
-      emp.overtimeAllowance +
-      emp.otherAllowance;
-    const totalDeduction =
-      emp.bpjsHealthDeduction +
-      emp.bpjsEmploymentDeduction +
-      emp.socialFundDeduction +
-      emp.savingsDeduction +
-      emp.loanDeduction +
-      emp.otherDeduction;
-    const netSalary = Math.max(0, grossSalary - totalDeduction);
-    const payrollId = sanitizeId(`slip_${emp.id}_${params.monthKey}`);
+  for (let i = 0; i < limitedTargets.length; i += batchSize) {
+    const chunk = limitedTargets.slice(i, i + batchSize);
+    const batch = writeBatch(db);
 
-    batch.set(doc(db, 'payrolls', payrollId), {
-      employeeId: emp.id,
-      employeeName: clampString(emp.name, MAX_LENGTHS.name),
-      nip: clampString(emp.nip, MAX_LENGTHS.nip),
-      position: clampString(emp.position, MAX_LENGTHS.position),
-      category: emp.category,
-      monthKey: clampString(params.monthKey, MAX_LENGTHS.monthKey),
-      period: clampString(params.period, MAX_LENGTHS.period),
-      slipNumber: generateSlipNumber(params.monthKey, String(101 + count)),
-      baseSalary: emp.baseSalary,
-      positionAllowance: emp.positionAllowance,
-      riceAllowance: emp.riceAllowance,
-      overtimeAllowance: emp.overtimeAllowance,
-      otherAllowance: emp.otherAllowance,
-      grossSalary,
-      bpjsHealthDeduction: emp.bpjsHealthDeduction,
-      bpjsEmploymentDeduction: emp.bpjsEmploymentDeduction,
-      socialFundDeduction: emp.socialFundDeduction,
-      savingsDeduction: emp.savingsDeduction,
-      loanDeduction: emp.loanDeduction,
-      otherDeduction: emp.otherDeduction,
-      totalDeduction,
-      netSalary,
-      bankName: clampString(emp.bankName, MAX_LENGTHS.bankName),
-      bankAccount: clampString(emp.bankAccount, MAX_LENGTHS.bankAccount),
-      status: 'Draft',
-      paidAt: '',
-      notes: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    count++;
+    for (const rawEmp of chunk) {
+      const emp = normalizeEmployee(rawEmp as EmployeeRecord & Record<string, unknown>);
+      const grossSalary =
+        emp.baseSalary +
+        emp.positionAllowance +
+        emp.riceAllowance +
+        emp.overtimeAllowance +
+        emp.otherAllowance;
+      const totalDeduction =
+        emp.bpjsHealthDeduction +
+        emp.bpjsEmploymentDeduction +
+        emp.socialFundDeduction +
+        emp.savingsDeduction +
+        emp.loanDeduction +
+        emp.otherDeduction;
+      const netSalary = Math.max(0, grossSalary - totalDeduction);
+      const payrollId = sanitizeId(`slip_${emp.id}_${params.monthKey}`);
+
+      batch.set(doc(db, 'payrolls', payrollId), {
+        employeeId: emp.id,
+        employeeName: clampString(emp.name, MAX_LENGTHS.name),
+        nip: clampString(emp.nip, MAX_LENGTHS.nip),
+        position: clampString(emp.position, MAX_LENGTHS.position),
+        category: emp.category,
+        monthKey: clampString(params.monthKey, MAX_LENGTHS.monthKey),
+        period: clampString(params.period, MAX_LENGTHS.period),
+        slipNumber: generateSlipNumber(params.monthKey, String(101 + count)),
+        baseSalary: emp.baseSalary,
+        positionAllowance: emp.positionAllowance,
+        riceAllowance: emp.riceAllowance,
+        overtimeAllowance: emp.overtimeAllowance,
+        otherAllowance: emp.otherAllowance,
+        grossSalary,
+        bpjsHealthDeduction: emp.bpjsHealthDeduction,
+        bpjsEmploymentDeduction: emp.bpjsEmploymentDeduction,
+        socialFundDeduction: emp.socialFundDeduction,
+        savingsDeduction: emp.savingsDeduction,
+        loanDeduction: emp.loanDeduction,
+        otherDeduction: emp.otherDeduction,
+        totalDeduction,
+        netSalary,
+        bankName: clampString(emp.bankName, MAX_LENGTHS.bankName),
+        bankAccount: clampString(emp.bankAccount, MAX_LENGTHS.bankAccount),
+        status: 'Draft',
+        paidAt: '',
+        notes: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      count++;
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'payrolls');
+    }
   }
 
-  try {
-    await batch.commit();
-    return count;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'payrolls');
-  }
+  return count;
 }
 
 export interface ExcelPayrollImportItem {
@@ -1221,8 +1230,12 @@ export async function importPayrollsBatch(params: {
   }
 
   const existingPayrollMap = new Map<string, PayrollRecord>();
+  const existingPayrollByEmpMonth = new Map<string, PayrollRecord>();
   for (const p of params.existingPayrolls) {
     existingPayrollMap.set(p.id, p);
+    if (p.employeeId && p.monthKey) {
+      existingPayrollByEmpMonth.set(`${p.employeeId}__${p.monthKey}`, p);
+    }
   }
 
   // Step 1: Identify & create any missing employees FIRST so Firestore rules `exists(/employees/{id})` passes
@@ -1328,16 +1341,22 @@ export async function importPayrollsBatch(params: {
   // Step 2: Upsert payroll slips in chunks (deduplicating same employeeId + monthKey within the upload)
   const dedupedPayrolls = new Map<
     string,
-    { row: ExcelPayrollImportItem; emp: EmployeeRecord }
+    { row: ExcelPayrollImportItem; emp: EmployeeRecord; existingSlip?: PayrollRecord }
   >();
   params.rows.forEach((row, idx) => {
     const emp = resolvedEmployeeForRow[idx];
-    const payrollId = sanitizeId(`slip_${emp.id}_${row.monthKey}`);
-    dedupedPayrolls.set(payrollId, { row, emp });
+    const fallbackId = sanitizeId(`slip_${emp.id}_${row.monthKey}`);
+    const existingSlip =
+      existingPayrollMap.get(fallbackId) ||
+      existingPayrollByEmpMonth.get(`${emp.id}__${row.monthKey}`);
+    const payrollId = existingSlip?.id || fallbackId;
+    dedupedPayrolls.set(payrollId, { row, emp, existingSlip });
   });
 
   const entries = Array.from(dedupedPayrolls.entries());
-  const payrollChunkSize = 150;
+  // Firestore Security Rules cap total exists()/get() calls at 20 per batch write.
+  // Each payroll create checks exists(/employees/{id}) plus up to 3 cached RBAC reads.
+  const payrollChunkSize = 10;
   let importedCount = 0;
   let updatedSlipsCount = 0;
   const nowIso = new Date().toISOString();
@@ -1346,8 +1365,7 @@ export async function importPayrollsBatch(params: {
     const chunk = entries.slice(i, i + payrollChunkSize);
     const batch = writeBatch(db);
 
-    chunk.forEach(([payrollId, { row, emp }], localIdx) => {
-      const existingSlip = existingPayrollMap.get(payrollId);
+    chunk.forEach(([payrollId, { row, emp, existingSlip }], localIdx) => {
       const effectiveStatus: PayrollStatus = params.forceDraftStatus
         ? existingSlip
           ? existingSlip.status
