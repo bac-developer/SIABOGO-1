@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { PaymentRecord, PayrollRecord, SCHOOL_INFO, StudentRecord } from './types';
-import { formatDateId, formatRupiah, terbilangRupiah } from './format';
+import { formatDateId, formatMonthLabel, formatRupiah, terbilangRupiah } from './format';
 
 let cachedLogoDataUrl: string | null | undefined;
 
@@ -658,3 +658,310 @@ export async function downloadMonthlyPayrollReportPdf(params: {
   doc.save(`Rekap_Penggajian_SIABOGO_${params.monthKey}.pdf`);
 }
 
+export type HistoryExportPeriodMode = 'harian' | 'bulanan' | 'tahunan';
+
+export async function downloadTransactionHistoryPdf(params: {
+  periodMode: HistoryExportPeriodMode;
+  periodLabel: string;
+  fileSuffix: string;
+  statusFilterLabel: string;
+  cashierName?: string;
+  payments: PaymentRecord[];
+  dateLabelByPaymentId?: Record<string, string>;
+  totalAmount: number;
+  totalCollected: number;
+  totalPending: number;
+  totalUnpaid: number;
+}) {
+  const logoDataUrl = await loadSchoolLogoDataUrl();
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+
+  const drawHeader = () => {
+    drawSchoolLogoInPdf(doc, logoDataUrl, margin, 9, 17);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(15, 23, 42);
+    doc.text(SCHOOL_INFO.schoolName.toUpperCase(), margin + 21, 15);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `${SCHOOL_INFO.address}  •  Telp. ${SCHOOL_INFO.phone}`,
+      margin + 21,
+      20.5
+    );
+    doc.text(
+      `SIABOGO — Riwayat Transaksi Kasir`,
+      margin + 21,
+      25
+    );
+
+    doc.setDrawColor(21, 128, 61);
+    doc.setLineWidth(0.7);
+    doc.line(margin, 29, pageWidth - margin, 29);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(margin, 30.2, pageWidth - margin, 30.2);
+  };
+
+  // Column X offsets & max widths (total = 269 mm on A4 landscape with 14 mm margins)
+  const cols = {
+    no: { x: margin, w: 9 },
+    tanggal: { x: margin + 9, w: 23 },
+    receipt: { x: margin + 32, w: 31 },
+    student: { x: margin + 63, w: 58 },
+    type: { x: margin + 121, w: 38 },
+    amount: { x: margin + 159, w: 25 },
+    status: { x: margin + 184, w: 29 },
+    method: { x: margin + 213, w: 22 },
+    cashier: { x: margin + 235, w: 34 },
+  };
+
+  const drawTableHeader = (yPos: number) => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(margin, yPos, contentWidth, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.text('No', cols.no.x + 1.8, yPos + 5.3);
+    doc.text('Tanggal', cols.tanggal.x + 1.5, yPos + 5.3);
+    doc.text('No. Kwitansi', cols.receipt.x + 1.5, yPos + 5.3);
+    doc.text('NIS / Nama Siswa / Kelas', cols.student.x + 1.5, yPos + 5.3);
+    doc.text('Jenis & Periode', cols.type.x + 1.5, yPos + 5.3);
+    doc.text('Nominal', cols.amount.x + cols.amount.w - 1.5, yPos + 5.3, {
+      align: 'right',
+    });
+    doc.text('Status', cols.status.x + 1.5, yPos + 5.3);
+    doc.text('Metode', cols.method.x + 1.5, yPos + 5.3);
+    doc.text('Kasir', cols.cashier.x + 1.5, yPos + 5.3);
+    return yPos + 8;
+  };
+
+  drawHeader();
+
+  const modeLabel =
+    params.periodMode === 'harian'
+      ? 'HARIAN'
+      : params.periodMode === 'bulanan'
+        ? 'BULANAN'
+        : 'TAHUNAN';
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.text(
+    `RIWAYAT TRANSAKSI PEMBAYARAN SISWA (${modeLabel}) — ${params.periodLabel.toUpperCase()}`,
+    margin,
+    37
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Filter Status: ${params.statusFilterLabel}  •  Jumlah Transaksi: ${params.payments.length}`,
+    margin,
+    42
+  );
+
+  // 4 Summary KPI Boxes
+  const gap = 3;
+  const boxW = (contentWidth - gap * 3) / 4;
+  const boxes = [
+    {
+      label: 'Total Nominal Transaksi',
+      value: formatRupiah(params.totalAmount),
+      sub: `${params.payments.length} transaksi`,
+      color: [15, 23, 42] as [number, number, number],
+    },
+    {
+      label: 'Terkumpul (Lunas)',
+      value: formatRupiah(params.totalCollected),
+      sub: `${params.payments.filter((p) => p.status === 'Lunas').length} transaksi`,
+      color: [21, 128, 61] as [number, number, number],
+    },
+    {
+      label: 'Menunggu Verifikasi',
+      value: formatRupiah(params.totalPending),
+      sub: `${params.payments.filter((p) => p.status === 'Menunggu Verifikasi').length} transaksi`,
+      color: [180, 83, 9] as [number, number, number],
+    },
+    {
+      label: 'Belum Lunas / Tunggakan',
+      value: formatRupiah(params.totalUnpaid),
+      sub: `${params.payments.filter((p) => p.status === 'Belum Lunas').length} transaksi`,
+      color: [185, 28, 28] as [number, number, number],
+    },
+  ];
+
+  boxes.forEach((b, idx) => {
+    const x = margin + idx * (boxW + gap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, 46, boxW, 17, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(b.label, x + 3, 51);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(b.color[0], b.color[1], b.color[2]);
+    doc.text(b.value, x + 3, 56.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(b.sub, x + 3, 60.8);
+  });
+
+  let y = drawTableHeader(68);
+  const rowH = 7.4;
+
+  params.payments.forEach((p, idx) => {
+    if (y + rowH > pageHeight - 18) {
+      doc.addPage();
+      drawHeader();
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        `RIWAYAT TRANSAKSI (${modeLabel}) — ${params.periodLabel.toUpperCase()} (Lanjutan)`,
+        margin,
+        36
+      );
+      y = drawTableHeader(40);
+    }
+
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(margin, y, contentWidth, rowH, 'F');
+    }
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.15);
+    doc.line(margin, y + rowH, pageWidth - margin, y + rowH);
+
+    const dateLabel =
+      params.dateLabelByPaymentId?.[p.id] ||
+      (p.paidAt ? formatDateId(p.paidAt) : '-');
+    const studentText = `${p.nis} • ${p.studentName} (${p.className})`.slice(0, 38);
+    const typeText = `${p.paymentType} • ${p.monthKey ? formatMonthLabel(p.monthKey) : '-'}`.slice(0, 26);
+    const receiptText = (p.receiptNumber || '-').slice(0, 20);
+    const methodText = (p.paymentMethod || '-').slice(0, 14);
+    const cashierText = (p.cashierName || '-').slice(0, 21);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.1);
+    doc.setTextColor(15, 23, 42);
+    doc.text(String(idx + 1), cols.no.x + 1.8, y + 4.9);
+    doc.text(dateLabel.slice(0, 15), cols.tanggal.x + 1.5, y + 4.9);
+    doc.text(receiptText, cols.receipt.x + 1.5, y + 4.9);
+    doc.text(studentText, cols.student.x + 1.5, y + 4.9);
+    doc.text(typeText, cols.type.x + 1.5, y + 4.9);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatRupiah(p.amount), cols.amount.x + cols.amount.w - 1.5, y + 4.9, {
+      align: 'right',
+    });
+
+    if (p.status === 'Lunas') doc.setTextColor(21, 128, 61);
+    else if (p.status === 'Menunggu Verifikasi') doc.setTextColor(180, 83, 9);
+    else doc.setTextColor(185, 28, 28);
+    doc.text(p.status, cols.status.x + 1.5, y + 4.9);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(51, 65, 85);
+    doc.text(methodText, cols.method.x + 1.5, y + 4.9);
+    doc.text(cashierText, cols.cashier.x + 1.5, y + 4.9);
+
+    y += rowH;
+  });
+
+  // Total row
+  if (y + 9 > pageHeight - 18) {
+    doc.addPage();
+    drawHeader();
+    y = 38;
+  }
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.3);
+  doc.rect(margin, y, contentWidth, 8.2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`TOTAL (${params.payments.length} transaksi)`, cols.type.x + 1.5, y + 5.3);
+  doc.text(
+    formatRupiah(params.totalAmount),
+    cols.amount.x + cols.amount.w - 1.5,
+    y + 5.3,
+    { align: 'right' }
+  );
+  y += 8.2;
+
+  // Kasir-only signatory block on the last page
+  if (y + 42 > pageHeight - 14) {
+    doc.addPage();
+    drawHeader();
+    y = 42;
+  } else {
+    y = Math.max(y + 12, pageHeight - 50);
+  }
+
+  const sigCenterX = pageWidth - margin - 34;
+  drawOfficialSchoolStamp(doc, sigCenterX - 18, y + 10);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Yogyakarta, ${formatDateId(new Date().toISOString())}`,
+    sigCenterX,
+    y,
+    { align: 'center' }
+  );
+  doc.text(SCHOOL_INFO.signatories.kasir.role, sigCenterX, y + 4.5, {
+    align: 'center',
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.6);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    params.cashierName?.trim() || SCHOOL_INFO.signatories.kasir.name,
+    sigCenterX,
+    y + 23.5,
+    { align: 'center' }
+  );
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.25);
+  doc.line(sigCenterX - 24, y + 24.5, sigCenterX + 24, y + 24.5);
+
+  // Page numbers & footer on every page
+  const totalPages = doc.getNumberOfPages();
+  const printedAt = new Date().toLocaleString('id-ID');
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Dicetak melalui SIABOGO ${SCHOOL_INFO.schoolName}  •  ${printedAt}`,
+      margin,
+      pageHeight - 7
+    );
+    doc.text(
+      `Halaman ${i} dari ${totalPages}`,
+      pageWidth - margin,
+      pageHeight - 7,
+      { align: 'right' }
+    );
+  }
+
+  doc.save(`Riwayat_Transaksi_SIABOGO_${params.fileSuffix}.pdf`);
+}

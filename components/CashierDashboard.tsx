@@ -6,6 +6,7 @@ import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   AlertCircle,
   Briefcase,
+  Calendar,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -63,6 +64,8 @@ import {
   downloadMonthlyPayrollReportPdf,
   downloadReceiptPdf,
   downloadSalarySlipPdf,
+  downloadTransactionHistoryPdf,
+  HistoryExportPeriodMode,
 } from '@/lib/pdf';
 import {
   BulkBillModal,
@@ -75,6 +78,59 @@ import { ReceiptModal } from './ReceiptModal';
 import { SalarySlipModal } from './SalarySlipModal';
 
 type CashierTab = 'pembayaran' | 'penggajian' | 'slip-pribadi';
+
+function toLocalDateKey(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    return '';
+  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'toDate' in value &&
+    typeof (value as { toDate?: unknown }).toDate === 'function'
+  ) {
+    const dt = (value as { toDate: () => Date }).toDate();
+    if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+  }
+  return '';
+}
+
+function getTodayLocalDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function csvEscapeCell(value: string | number): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
 
 export function CashierDashboard() {
   const {
@@ -122,6 +178,15 @@ export function CashierDashboard() {
   const [editingEmployee, setEditingEmployee] = useState<EmployeeRecord | null>(null);
   const [selectedSlip, setSelectedSlip] = useState<PayrollRecord | null>(null);
 
+  const [paymentDateById, setPaymentDateById] = useState<Record<string, string>>({});
+  const [historyExportOpen, setHistoryExportOpen] = useState(false);
+  const [exportPeriodMode, setExportPeriodMode] = useState<HistoryExportPeriodMode>('bulanan');
+  const [exportDate, setExportDate] = useState(() => getTodayLocalDateKey());
+  const [exportMonth, setExportMonth] = useState(() => getCurrentMonthKey());
+  const [exportYear, setExportYear] = useState(() => String(new Date().getFullYear()));
+  const [exportStatus, setExportStatus] = useState<'Semua' | PaymentStatus>('Semua');
+  const [exportingHistoryPdf, setExportingHistoryPdf] = useState(false);
+
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -162,11 +227,21 @@ export function CashierDashboard() {
     const unsubPayments = onSnapshot(
       query(collection(db, 'payments'), limit(1500)),
       (snap) => {
-        const list: PaymentRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PaymentRecord, 'id'>),
-        }));
+        const nextDates: Record<string, string> = {};
+        const list: PaymentRecord[] = snap.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const dateKey =
+            toLocalDateKey(data.paidAt) ||
+            toLocalDateKey(data.createdAt) ||
+            toLocalDateKey(data.updatedAt);
+          if (dateKey) nextDates[d.id] = dateKey;
+          return {
+            id: d.id,
+            ...(data as Omit<PaymentRecord, 'id'>),
+          };
+        });
         list.sort((a, b) => (b.monthKey || '').localeCompare(a.monthKey || ''));
+        setPaymentDateById(nextDates);
         setPayments(list);
         setLoading(false);
       },
@@ -270,6 +345,169 @@ export function CashierDashboard() {
     });
     return { lunas, pending, unpaid, pendingCount };
   }, [payments]);
+
+  const exportYearOptions = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    payments.forEach((p) => {
+      if (p.monthKey && /^\d{4}-/.test(p.monthKey)) years.add(p.monthKey.slice(0, 4));
+      const dk = paymentDateById[p.id];
+      if (dk && /^\d{4}-/.test(dk)) years.add(dk.slice(0, 4));
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [payments, paymentDateById]);
+
+  const exportPeriodMeta = useMemo(() => {
+    if (exportPeriodMode === 'harian') {
+      const label = exportDate ? formatDateId(exportDate) : '-';
+      return {
+        label,
+        fileSuffix: `Harian_${exportDate || getTodayLocalDateKey()}`,
+      };
+    }
+    if (exportPeriodMode === 'bulanan') {
+      const label = exportMonth ? formatMonthLabel(exportMonth) : '-';
+      return {
+        label,
+        fileSuffix: `Bulanan_${exportMonth || getCurrentMonthKey()}`,
+      };
+    }
+    return {
+      label: `Tahun ${exportYear}`,
+      fileSuffix: `Tahunan_${exportYear}`,
+    };
+  }, [exportPeriodMode, exportDate, exportMonth, exportYear]);
+
+  const exportFilteredPayments = useMemo(() => {
+    const filtered = payments.filter((p) => {
+      if (exportStatus !== 'Semua' && p.status !== exportStatus) return false;
+      const dateKey = paymentDateById[p.id] || '';
+      if (exportPeriodMode === 'harian') {
+        return Boolean(exportDate) && dateKey === exportDate;
+      }
+      if (exportPeriodMode === 'bulanan') {
+        if (!exportMonth) return false;
+        if (p.monthKey) return p.monthKey === exportMonth;
+        return dateKey.startsWith(`${exportMonth}-`);
+      }
+      if (!exportYear) return false;
+      return (
+        (p.monthKey || '').startsWith(`${exportYear}-`) ||
+        dateKey.startsWith(`${exportYear}-`)
+      );
+    });
+
+    filtered.sort((a, b) => {
+      const da = paymentDateById[a.id] || '';
+      const dbKey = paymentDateById[b.id] || '';
+      if (dbKey !== da) return dbKey.localeCompare(da);
+      return (b.receiptNumber || b.studentName).localeCompare(
+        a.receiptNumber || a.studentName
+      );
+    });
+    return filtered;
+  }, [payments, paymentDateById, exportPeriodMode, exportDate, exportMonth, exportYear, exportStatus]);
+
+  const exportSummary = useMemo(() => {
+    let totalAmount = 0;
+    let totalCollected = 0;
+    let totalPending = 0;
+    let totalUnpaid = 0;
+    exportFilteredPayments.forEach((p) => {
+      totalAmount += p.amount;
+      if (p.status === 'Lunas') totalCollected += p.amount;
+      else if (p.status === 'Menunggu Verifikasi') totalPending += p.amount;
+      else totalUnpaid += p.amount;
+    });
+    return { totalAmount, totalCollected, totalPending, totalUnpaid };
+  }, [exportFilteredPayments]);
+
+  const handleDownloadHistoryCsv = () => {
+    if (exportFilteredPayments.length === 0) {
+      showToast('Tidak ada transaksi pada periode yang dipilih.', 'error');
+      return;
+    }
+    const headers = [
+      'Tanggal Bayar/Input',
+      'No Kwitansi',
+      'NIS',
+      'Nama Siswa',
+      'Kelas',
+      'Jenis Pembayaran',
+      'Periode',
+      'Virtual Account',
+      'Nominal',
+      'Status',
+      'Metode Pembayaran',
+      'Kasir',
+      'Catatan',
+    ];
+    const rows = exportFilteredPayments.map((p) => {
+      const rawDate = paymentDateById[p.id] || '';
+      return [
+        rawDate ? formatDateId(rawDate) : '-',
+        p.receiptNumber || '-',
+        p.nis,
+        p.studentName,
+        p.className,
+        p.paymentType,
+        p.monthKey ? formatMonthLabel(p.monthKey) : '-',
+        p.virtualAccount || '-',
+        p.amount,
+        p.status,
+        p.paymentMethod || '-',
+        p.cashierName || '-',
+        p.notes || '-',
+      ]
+        .map(csvEscapeCell)
+        .join(',');
+    });
+    const csvContent = `\uFEFF${headers.map(csvEscapeCell).join(',')}\n${rows.join('\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Riwayat_Transaksi_SIABOGO_${exportPeriodMeta.fileSuffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(
+      `Berhasil mengunduh CSV (${exportFilteredPayments.length} transaksi).`
+    );
+  };
+
+  const handleDownloadHistoryPdf = async () => {
+    if (exportFilteredPayments.length === 0) {
+      showToast('Tidak ada transaksi pada periode yang dipilih.', 'error');
+      return;
+    }
+    setExportingHistoryPdf(true);
+    try {
+      const dateLabelByPaymentId: Record<string, string> = {};
+      exportFilteredPayments.forEach((p) => {
+        const dk = paymentDateById[p.id];
+        if (dk) dateLabelByPaymentId[p.id] = formatDateId(dk);
+      });
+      await downloadTransactionHistoryPdf({
+        periodMode: exportPeriodMode,
+        periodLabel: exportPeriodMeta.label,
+        fileSuffix: exportPeriodMeta.fileSuffix,
+        statusFilterLabel: exportStatus === 'Semua' ? 'Semua Status' : exportStatus,
+        cashierName: linkedEmployee?.name || userProfile?.name || '',
+        payments: exportFilteredPayments,
+        dateLabelByPaymentId,
+        ...exportSummary,
+      });
+      showToast(
+        `Berhasil mengunduh PDF (${exportFilteredPayments.length} transaksi).`
+      );
+    } catch (err) {
+      console.error('Export transaction history PDF error:', err);
+      showToast('Gagal membuat file PDF riwayat transaksi.', 'error');
+    } finally {
+      setExportingHistoryPdf(false);
+    }
+  };
 
   // Filtered payrolls & KPIs for selected month
   const monthPayrolls = useMemo(
@@ -706,6 +944,15 @@ export function CashierDashboard() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryExportOpen(true)}
+                      disabled={payments.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download History
+                    </button>
                     <button
                       type="button"
                       onClick={() => setBulkBillOpen(true)}
@@ -1467,6 +1714,203 @@ export function CashierDashboard() {
       )}
 
       <SalarySlipModal payroll={selectedSlip} onClose={() => setSelectedSlip(null)} />
+
+      {historyExportOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="history-export-title"
+        >
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100">
+              <div>
+                <h3
+                  id="history-export-title"
+                  className="text-base font-bold text-slate-900 flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4 text-emerald-700" />
+                  Download Riwayat Transaksi
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih periode harian, bulanan, atau tahunan lalu unduh sebagai CSV atau PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryExportOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                aria-label="Tutup dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Mode Periode
+                </label>
+                <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-xl">
+                  {(
+                    [
+                      { id: 'harian', label: 'Harian' },
+                      { id: 'bulanan', label: 'Bulanan' },
+                      { id: 'tahunan', label: 'Tahunan' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setExportPeriodMode(item.id)}
+                      className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                        exportPeriodMode === item.id
+                          ? 'bg-white text-emerald-800 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                    {exportPeriodMode === 'harian'
+                      ? 'Pilih Tanggal'
+                      : exportPeriodMode === 'bulanan'
+                        ? 'Pilih Bulan'
+                        : 'Pilih Tahun'}
+                  </label>
+                  {exportPeriodMode === 'harian' && (
+                    <input
+                      type="date"
+                      value={exportDate}
+                      onChange={(e) => setExportDate(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  )}
+                  {exportPeriodMode === 'bulanan' && (
+                    <select
+                      value={exportMonth}
+                      onChange={(e) => setExportMonth(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      {monthOptions.map((m) => (
+                        <option key={m} value={m}>
+                          {formatMonthLabel(m)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {exportPeriodMode === 'tahunan' && (
+                    <select
+                      value={exportYear}
+                      onChange={(e) => setExportYear(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      {exportYearOptions.map((y) => (
+                        <option key={y} value={y}>
+                          Tahun {y}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Status Transaksi
+                  </label>
+                  <select
+                    value={exportStatus}
+                    onChange={(e) =>
+                      setExportStatus(e.target.value as 'Semua' | PaymentStatus)
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    <option value="Semua">Semua Status</option>
+                    <option value="Lunas">Lunas</option>
+                    <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+                    <option value="Belum Lunas">Belum Lunas</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-700">
+                    Pratinjau: {exportPeriodMeta.label}
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {exportFilteredPayments.length} transaksi
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  <div className="bg-white border border-slate-200 rounded-lg p-2">
+                    <div className="text-[10px] text-slate-500">Total</div>
+                    <div className="text-[11px] font-bold font-mono text-slate-900 tabular-nums">
+                      {formatRupiah(exportSummary.totalAmount)}
+                    </div>
+                  </div>
+                  <div className="bg-white border border-emerald-200 rounded-lg p-2">
+                    <div className="text-[10px] text-emerald-700">Lunas</div>
+                    <div className="text-[11px] font-bold font-mono text-emerald-800 tabular-nums">
+                      {formatRupiah(exportSummary.totalCollected)}
+                    </div>
+                  </div>
+                  <div className="bg-white border border-amber-200 rounded-lg p-2">
+                    <div className="text-[10px] text-amber-700">Menunggu</div>
+                    <div className="text-[11px] font-bold font-mono text-amber-800 tabular-nums">
+                      {formatRupiah(exportSummary.totalPending)}
+                    </div>
+                  </div>
+                  <div className="bg-white border border-red-200 rounded-lg p-2">
+                    <div className="text-[10px] text-red-700">Belum Lunas</div>
+                    <div className="text-[11px] font-bold font-mono text-red-800 tabular-nums">
+                      {formatRupiah(exportSummary.totalUnpaid)}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Harian memfilter berdasarkan tanggal bayar/input; Bulanan berdasarkan periode tagihan; Tahunan mencakup periode tagihan maupun tanggal transaksi pada tahun tersebut.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setHistoryExportOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadHistoryCsv}
+                disabled={exportFilteredPayments.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Unduh CSV
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadHistoryPdf}
+                disabled={exportFilteredPayments.length === 0 || exportingHistoryPdf}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {exportingHistoryPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
